@@ -840,6 +840,31 @@ class ConfigDialog(QDialog):
         dkLayout.addWidget(self.chkIncludeDesktop)
         layout.addWidget(grpDesktop)
 
+        grpGamepad = QGroupBox("🎮 Controle (Joystick → Teclado para DOSBox / eXoDOS)")
+        gpLayout = QVBoxLayout(grpGamepad)
+        gpLayout.setSpacing(8)
+        self.chkGamepadAuto = QCheckBox("Auto-ativar mapeador ao iniciar jogos eXoDOS / DOSBox")
+        gpLayout.addWidget(self.chkGamepadAuto)
+        dzRow = QHBoxLayout()
+        dzRow.addWidget(QLabel("Deadzone do Analógico:"))
+        from PyQt6.QtWidgets import QDoubleSpinBox
+        self.spinGamepadDeadzone = QDoubleSpinBox()
+        self.spinGamepadDeadzone.setRange(0.10, 0.80)
+        self.spinGamepadDeadzone.setSingleStep(0.05)
+        self.spinGamepadDeadzone.setValue(0.35)
+        self.spinGamepadDeadzone.setMinimumWidth(120)
+        self.spinGamepadDeadzone.setMinimumHeight(34)
+        dzRow.addWidget(self.spinGamepadDeadzone)
+        btnRemap = QPushButton("⚙️ Configurar Botões")
+        btnRemap.setProperty("class", "SecondaryBtn")
+        btnRemap.setMinimumHeight(34)
+        btnRemap.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnRemap.clicked.connect(self.onOpenGamepadRemapper)
+        dzRow.addWidget(btnRemap)
+        dzRow.addStretch()
+        gpLayout.addLayout(dzRow)
+        layout.addWidget(grpGamepad)
+
         layout.addStretch()
 
         self.tabs.addTab(self._wrapInScrollArea(tab), "🎮 Fontes e Integrações")
@@ -1039,6 +1064,18 @@ class ConfigDialog(QDialog):
     # -------------------------------------------------------------
     # Logic: Load & Save
     # -------------------------------------------------------------
+    def exec(self):
+        from aesgard.privacy import is_obs_running
+        if is_obs_running():
+            QMessageBox.warning(
+                self.parent(),
+                "🛡️ Proteção de Privacidade",
+                "<b>O OBS Studio está em execução!</b><br><br>"
+                "Feche o OBS antes de abrir as Configurações para evitar exposição de dados pessoais."
+            )
+            return QDialog.DialogCode.Rejected
+        return super().exec()
+
     def loadCurrentSettings(self):
         cfg = self.config
         if not cfg:
@@ -1093,6 +1130,8 @@ class ConfigDialog(QDialog):
         self.chkExodosOnlyInstalled.setChecked(getattr(cfg, 'EXODOSOnlyInstalled', True))
         self.txtExodosMetaFolder.setText(getattr(cfg, 'EXODOSMetadataFolder', '!dos'))
         self.chkIncludeDesktop.setChecked(getattr(cfg, 'includeDesktop', True))
+        self.chkGamepadAuto.setChecked(getattr(cfg, 'gamepadAutoEnable', True))
+        self.spinGamepadDeadzone.setValue(getattr(cfg, 'gamepadDeadzone', 0.35))
 
         # 4. Maintenance
         self.spinSampleSize.setValue(getattr(cfg, 'randomSampleSize', 25))
@@ -1166,6 +1205,10 @@ class ConfigDialog(QDialog):
                 "onlyFavorites": str(self.chkOnlyFavorites.isChecked()),
                 "levenshteinMaxDistance": str(self.spinLevenshtein.value()),
                 "jaroWinklerThreshold": f"{self.spinJaroWinkler.value():.2f}",
+            },
+            "GAMEPAD": {
+                "autoEnable": str(self.chkGamepadAuto.isChecked()),
+                "deadzone": f"{self.spinGamepadDeadzone.value():.2f}",
             }
         }
 
@@ -1314,6 +1357,63 @@ class ConfigDialog(QDialog):
         if file_path:
             self.txtBgPath.setText(file_path)
             self.comboBgPresets.setCurrentIndex(4)
+
+    def onOpenGamepadRemapper(self):
+        from PyQt6.QtWidgets import QFormLayout
+        from aesgard.gamepad_mapper import (
+            BUTTON_LABELS, SUPPORTED_KEYS, load_gamepad_profile,
+            save_gamepad_profile, get_connected_controllers, get_gamepad_mapper
+        )
+        profile = load_gamepad_profile()
+        dlg = QDialog(self)
+        dlg.setWindowTitle("🎮 Configurar Botões do Controle (DOSBox / eXoDOS)")
+        dlg.setMinimumWidth(420)
+        dlg.setStyleSheet("QDialog { background-color: #0b131f; color: #e2ecf5; }")
+        form = QFormLayout(dlg)
+        form.setContentsMargins(18, 18, 18, 18)
+        form.setSpacing(10)
+
+        controllers = get_connected_controllers()
+        status_txt = f"Detectados: {', '.join(controllers)}" if controllers else "Nenhum controle detectado no momento (conecte via USB/Bluetooth)."
+        lbl_ctrl = QLabel(status_txt)
+        lbl_ctrl.setWordWrap(True)
+        lbl_ctrl.setStyleSheet("color: #7dd3fc; font-size: 11px;")
+        form.addRow(lbl_ctrl)
+
+        hint = QLabel("Stick analógico esquerdo e D-Pad sempre mapeiam para as Setas (↑ ↓ ← →).")
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #94a3b8; font-size: 11px; font-style: italic;")
+        form.addRow(hint)
+
+        combos = {}
+        for btn_id, btn_label in BUTTON_LABELS.items():
+            cb = QComboBox()
+            cb.addItems(SUPPORTED_KEYS)
+            curr = profile["buttons"].get(btn_id, "NONE")
+            idx = cb.findText(curr)
+            if idx >= 0:
+                cb.setCurrentIndex(idx)
+            cb.setMinimumWidth(140)
+            combos[btn_id] = cb
+            form.addRow(btn_label + ":", cb)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        btnCancel = QPushButton("Cancelar")
+        btnCancel.setProperty("class", "SecondaryBtn")
+        btnCancel.clicked.connect(dlg.reject)
+        btnSave = QPushButton("💾 Salvar Perfil")
+        btnSave.setProperty("class", "ActionBtn")
+        btnSave.clicked.connect(dlg.accept)
+        btns.addWidget(btnCancel)
+        btns.addWidget(btnSave)
+        form.addRow(btns)
+
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            new_map = {bid: cb.currentText() for bid, cb in combos.items()}
+            save_gamepad_profile(new_map, deadzone=self.spinGamepadDeadzone.value())
+            get_gamepad_mapper().reload_profile(deadzone=self.spinGamepadDeadzone.value())
+            QMessageBox.information(self, "Controle", "Perfil de botões salvo com sucesso!")
 
     def onBrowseWheelMusic(self):
         path, _ = QFileDialog.getOpenFileName(

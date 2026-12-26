@@ -853,13 +853,15 @@ class HeroCardWidget(QFrame):
         pn_path = getattr(cfg, 'playnitePath', '') if cfg else ''
         ok, info = openGameFolder(target, playnitePath=pn_path)
         if ok:
-            logger.info(f"[HERO] Opened folder for '{formatDisplayName(target)}': {info}")
+            logger.info(f"[HERO] Opened folder for '{formatDisplayName(target)}'")
         else:
-            logger.warning(f"[HERO] Failed to open folder for '{formatDisplayName(target)}': {info}")
+            from aesgard.privacy import redact_sensitive_text
+            safe_info = redact_sensitive_text(info, redact_paths=True)
+            logger.warning(f"[HERO] Failed to open folder for '{formatDisplayName(target)}': {safe_info}")
             QMessageBox.warning(
                 self,
                 "Abrir Pasta do Jogo",
-                f"Não foi possível abrir a pasta de:\n{formatDisplayName(target)}\n\n{info}"
+                f"Não foi possível abrir a pasta de:\n{formatDisplayName(target)}\n\n{safe_info}"
             )
 
     def onPlayHero(self):
@@ -1126,9 +1128,11 @@ class HeroCardWidget(QFrame):
             handle = extractChannelHandle(main_url, "@CaninoGaming")
             out_path = generate_live_card(choice, cover_pixmap=pix, channel_name=handle)
             if out_path:
-                QMessageBox.information(self, "Card da Live Gerado", f"Card salvo com sucesso em:\n{out_path}")
+                from aesgard.privacy import safe_display_filename
+                QMessageBox.information(self, "Card da Live Gerado", f"Card salvo com sucesso: {safe_display_filename(out_path)}")
         except Exception as e:
-            QMessageBox.warning(self, "Aviso", f"Não foi possível gerar o card social: {e}")
+            from aesgard.privacy import redact_sensitive_text
+            QMessageBox.warning(self, "Aviso", f"Não foi possível gerar o card social: {redact_sensitive_text(str(e), redact_paths=True)}")
 
     def onRollLiveChallenge(self):
         ch = get_random_challenge()
@@ -1144,12 +1148,13 @@ class HeroCardWidget(QFrame):
         dlg.exec()
 
     def onBackupCurrentSave(self):
+        from aesgard.privacy import safe_display_filename, redact_sensitive_text
         choice = getattr(self.dashboard, 'currentChoice', None)
         res = backup_game_saves(game_name=choice)
         if res.get("success"):
-            QMessageBox.information(self, "Backup Criado!", f"Backup criado em:\n{res.get('archive_path')}")
+            QMessageBox.information(self, "Backup Criado!", f"Backup criado: {safe_display_filename(res.get('archive_path', ''))}")
         else:
-            QMessageBox.warning(self, "Falha no Backup", f"Erro: {res.get('error')}")
+            QMessageBox.warning(self, "Falha no Backup", f"Erro: {redact_sensitive_text(str(res.get('error', '')), redact_paths=True)}")
 
     def onToggleChatBot(self):
         bot = get_chat_bot()
