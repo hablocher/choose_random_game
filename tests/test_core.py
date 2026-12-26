@@ -55,6 +55,13 @@ class TestCoreDatabase(unittest.TestCase):
         self.assertEqual(meta["user_rating"], 5)
         self.assertEqual(meta["play_status"], "playing")
         self.assertEqual(meta["tags"], "metroidvania, live")
+        # Filter by play_status & search by tag
+        self.assertIn(target, db.getGamesByPlayStatus("playing"))
+        rows = db.getGamesList(searchQuery="metroidvania", statusFilter="playing")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][10], 5)
+        self.assertEqual(rows[0][11], "playing")
+        self.assertEqual(rows[0][12], "metroidvania, live")
 
     def test_merge_legacy_shortcut_duplicates(self):
         res = db.mergeLegacyShortcutDuplicates()
