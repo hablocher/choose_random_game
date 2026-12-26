@@ -103,19 +103,30 @@ class LogConsoleDialog(QDialog):
         for line, lvl in buffer_lines:
             self.append_line(line, lvl)
 
+    def _is_light_mode(self) -> bool:
+        p = self.parent()
+        cfg = getattr(p, "config", None) if p is not None else None
+        return (getattr(cfg, "themeMode", "dark") or "dark").strip().lower() == "light"
+
     def append_line(self, line: str, levelno: int = logging.INFO):
         import html
+        is_light = self._is_light_mode()
         if levelno >= logging.ERROR:
-            color = "#f87171"
+            color = "#b91c1c" if is_light else "#f87171"
         elif levelno >= logging.WARNING:
-            color = "#fbbf24"
+            color = "#b45309" if is_light else "#fbbf24"
         elif levelno >= logging.INFO:
-            color = "#cbd5e1"
+            color = "#1e293b" if is_light else "#cbd5e1"
         else:
-            color = "#64748b"
+            color = "#475569" if is_light else "#64748b"
         self.textEdit.appendHtml(f'<span style="color:{color};">{html.escape(line)}</span>')
         sb = self.textEdit.verticalScrollBar()
         sb.setValue(sb.maximum())
+
+    def rerender_buffer(self, buffer_lines):
+        self.textEdit.clear()
+        for line, lvl in buffer_lines:
+            self.append_line(line, lvl)
 
 
 class GamingDashboard(QMainWindow):
@@ -299,6 +310,11 @@ class GamingDashboard(QMainWindow):
         )
         self.stack.addWidget(self.steam250_view)
 
+        # Dedicated Stream / Live Tools view (index 10)
+        from aesgard.ui.views.live_tools_view import LiveToolsView
+        self.live_tools_view = LiveToolsView(self)
+        self.stack.addWidget(self.live_tools_view)
+
         # Initial Data Refresh
         self.updateHeroDisplay(self.currentChoice)
         self.refreshStats()
@@ -306,7 +322,13 @@ class GamingDashboard(QMainWindow):
         self.gotd_view.onRerollGotd(initial=True)
         self.goty_view.onRerollGoty(initial=True)
 
-        # Apply saved 3D wolf detail level globally
+        # Apply saved language & 3D wolf detail level globally
+        try:
+            from aesgard.i18n import set_language, t
+            set_language(getattr(self.config, 'language', 'pt-BR'))
+            self.setWindowTitle(t("app.title"))
+        except Exception:
+            pass
         try:
             from aesgard.wheel_dialog import set_wolf_3d_detail
             set_wolf_3d_detail(getattr(self.config, 'wolf3dDetail', 2))
@@ -351,6 +373,105 @@ class GamingDashboard(QMainWindow):
         self._updateLiveSafeBadge()
 
         self.centerOnScreen()
+        self.retranslateUi()
+        self.applyThemeMode(getattr(self.config, 'themeMode', 'dark'))
+
+    def applyThemeMode(self, mode: str):
+        """Applies Dark (default) or harmonized Pastel Light theme across the app and child widgets."""
+        m = (mode or "dark").strip().lower()
+        if hasattr(self, "config") and self.config is not None:
+            self.config.themeMode = m
+        if not hasattr(self, "_baseStylesheet"):
+            self._baseStylesheet = self.styleSheet()
+        from aesgard.i18n import transform_qss_to_pastel_light, apply_pastel_theme_to_tree, build_qt_palette
+        app = QApplication.instance()
+        if app is not None:
+            app.setPalette(build_qt_palette(m))
+        self.setPalette(build_qt_palette(m))
+        if m == "light":
+            self.setStyleSheet(transform_qss_to_pastel_light(self._baseStylesheet))
+            apply_pastel_theme_to_tree(self, "light")
+            logger.info("[THEME] Switched UI theme to Pastel Light mode.")
+        else:
+            self.setStyleSheet(self._baseStylesheet)
+            apply_pastel_theme_to_tree(self, "dark")
+            logger.info("[THEME] Switched UI theme to Arctic Dark mode.")
+        if hasattr(self, "centralContainer") and self.centralContainer:
+            if hasattr(self.centralContainer, "setThemeMode"):
+                self.centralContainer.setThemeMode(m)
+        if hasattr(self, "wheel_panel") and self.wheel_panel:
+            self.wheel_panel.update()
+        if getattr(self, "_logDialog", None) is not None:
+            if not hasattr(self._logDialog, "_base_log_qss"):
+                self._logDialog._base_log_qss = self._logDialog.styleSheet()
+            self._logDialog.setStyleSheet(
+                transform_qss_to_pastel_light(self._logDialog._base_log_qss) if m == "light" else self._logDialog._base_log_qss
+            )
+            self._logDialog.rerender_buffer(self._logBuffer)
+
+    def retranslateUi(self):
+        """Updates main window, navigation, header, overlays, and views immediately after language switch."""
+        try:
+            from aesgard.i18n import t
+            self.setWindowTitle(t("app.title"))
+            nav_map = [
+                ("btnNavMain", "nav.main"),
+                ("btnNavLibrary", "nav.library"),
+                ("btnNavGotd", "nav.gotd"),
+                ("btnNavGoty", "nav.goty"),
+                ("btnNavMetacritic", "nav.metacritic"),
+                ("btnNavGamesRanked", "nav.gamesranked"),
+                ("btnNavOpenCritic", "nav.opencritic"),
+                ("btnNavSteam250", "nav.steam250"),
+                ("btnNavLiveTools", "nav.live_tools"),
+                ("btnNavChatChoice", "nav.chat_poll"),
+                ("btnNavLiveHistory", "nav.history"),
+                ("btnWebOverlay", "header.overlay"),
+                ("btnAnalytics", "header.analytics"),
+                ("btnAchievements", "header.trophies"),
+                ("btnConfig", "header.config"),
+                ("btnLogConsole", "header.log"),
+                ("btnExit", "header.exit"),
+            ]
+            for attr, key in nav_map:
+                w = getattr(self, attr, None)
+                if w is not None:
+                    w.setText(t(key))
+            if hasattr(self, 'btnPrivacyCurtain') and self.btnPrivacyCurtain:
+                self.btnPrivacyCurtain.setToolTip(t("header.curtain_tip"))
+            if hasattr(self, 'btnGamepad') and self.btnGamepad:
+                self.btnGamepad.setToolTip(t("header.gamepad_tip"))
+            if hasattr(self, 'subtitleLabel') and self.subtitleLabel:
+                self.subtitleLabel.setText(t("header.subtitle"))
+            if hasattr(self, 'chkRoulette') and self.chkRoulette:
+                self.chkRoulette.setText(t("nav.roulette_live"))
+            if hasattr(self, 'btnObsOverlay') and self.btnObsOverlay:
+                self.btnObsOverlay.setText(t("nav.obs_window"))
+            for kpi_attr, key in (
+                ("kpiTotal", "kpi.games"),
+                ("kpiInstalled", "kpi.installed"),
+                ("kpiPlayed", "kpi.played"),
+                ("kpiFinished", "kpi.finished"),
+                ("kpiPct", "kpi.pct"),
+            ):
+                box = getattr(self, kpi_attr, None)
+                if box is not None:
+                    # Update the small uppercase caption label (2nd QLabel inside createKpiItem)
+                    lbls = box.findChildren(QLabel)
+                    if len(lbls) >= 2:
+                        lbls[1].setText(t(key).upper())
+            if hasattr(self, 'lblLiveSafe') and self.lblLiveSafe and self.lblLiveSafe.isVisible():
+                self.lblLiveSafe.setText(t("header.live_safe"))
+            if hasattr(self, 'hero_card') and hasattr(self.hero_card, 'retranslateUi'):
+                self.hero_card.retranslateUi()
+            if hasattr(self, 'wheel_panel') and hasattr(self.wheel_panel, 'retranslateUi'):
+                self.wheel_panel.retranslateUi()
+            if hasattr(self, 'live_tools_view') and hasattr(self.live_tools_view, 'retranslateUi'):
+                self.live_tools_view.retranslateUi()
+            from aesgard.i18n import get_language, translate_widget_tree
+            translate_widget_tree(self, get_language())
+        except Exception as exc:
+            logger.debug(f"[I18N] retranslateUi skipped: {exc}")
 
     def _toggleFullscreen(self):
         if self.isFullScreen():
@@ -462,7 +583,8 @@ class GamingDashboard(QMainWindow):
         titleLabel.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
         titleLabel.setStyleSheet("color: #ffffff; letter-spacing: 0.8px;")
 
-        subtitleLabel = QLabel("Backlog Selvagem & Live Assistant")
+        self.subtitleLabel = QLabel("Backlog Selvagem & Live Assistant")
+        subtitleLabel = self.subtitleLabel
         subtitleLabel.setFont(QFont("Segoe UI", 8))
         subtitleLabel.setStyleSheet("color: #7dd3fc;")
 
@@ -730,6 +852,12 @@ class GamingDashboard(QMainWindow):
         self.btnNavChatChoice.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnNavChatChoice.clicked.connect(lambda: self.switchView(3))
 
+        self.btnNavLiveTools = QPushButton("🎥 Ferramentas de Live")
+        self.btnNavLiveTools.setProperty("class", "NavBtn")
+        self.btnNavLiveTools.setCheckable(True)
+        self.btnNavLiveTools.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnNavLiveTools.clicked.connect(lambda: self.switchView(10))
+
         self.btnNavLiveHistory = QPushButton("📜 Histórico de Lives")
         self.btnNavLiveHistory.setProperty("class", "NavBtn")
         self.btnNavLiveHistory.setCheckable(True)
@@ -745,6 +873,7 @@ class GamingDashboard(QMainWindow):
         self.navGroup.addButton(self.btnNavGamesRanked)
         self.navGroup.addButton(self.btnNavOpenCritic)
         self.navGroup.addButton(self.btnNavSteam250)
+        self.navGroup.addButton(self.btnNavLiveTools)
         self.navGroup.addButton(self.btnNavChatChoice)
         self.navGroup.addButton(self.btnNavLiveHistory)
 
@@ -756,6 +885,7 @@ class GamingDashboard(QMainWindow):
         navLayout.addWidget(self.btnNavGamesRanked)
         navLayout.addWidget(self.btnNavOpenCritic)
         navLayout.addWidget(self.btnNavSteam250)
+        navLayout.addWidget(self.btnNavLiveTools)
         navLayout.addWidget(self.btnNavChatChoice)
         navLayout.addWidget(self.btnNavLiveHistory)
         navLayout.addStretch()
@@ -808,6 +938,8 @@ class GamingDashboard(QMainWindow):
             self.live_history_view.refreshLiveHistoryTable()
         elif index == 5:
             self.btnNavLibrary.setChecked(True)
+        elif index == 10 and hasattr(self, 'btnNavLiveTools'):
+            self.btnNavLiveTools.setChecked(True)
             self.refreshTable()
         elif index == 6:
             self.btnNavMetacritic.setChecked(True)
@@ -1635,6 +1767,13 @@ class GamingDashboard(QMainWindow):
     def onToggleLogConsole(self):
         if self._logDialog is None:
             self._logDialog = LogConsoleDialog(self._logBuffer, parent=self)
+            self._logDialog._base_log_qss = self._logDialog.styleSheet()
+        mode = (getattr(self.config, "themeMode", "dark") or "dark").strip().lower()
+        if mode == "light":
+            from aesgard.i18n import transform_qss_to_pastel_light
+            self._logDialog.setStyleSheet(transform_qss_to_pastel_light(self._logDialog._base_log_qss))
+        else:
+            self._logDialog.setStyleSheet(self._logDialog._base_log_qss)
         if self._logDialog.isVisible():
             self._logDialog.hide()
         else:
@@ -1645,14 +1784,12 @@ class GamingDashboard(QMainWindow):
     def onExitApp(self):
         """Gracefully closes resources and exits the application (blocked if OBS is running)."""
         if is_obs_running():
+            from aesgard.i18n import t
             logger.warning("[PRIVACY] Blocked exit (onExitApp) because OBS/Streamlabs is running.")
             QMessageBox.warning(
                 self,
-                "🛡️ Proteção de Live",
-                "<b>O OBS Studio está em execução!</b><br><br>"
-                "O encerramento do app foi bloqueado para evitar fechar o overlay "
-                "ou expor o desktop acidentalmente durante a transmissão.<br><br>"
-                "Feche o OBS antes de encerrar o aplicativo."
+                t("privacy.live_title"),
+                t("privacy.obs_exit")
             )
             return
         self.close()

@@ -75,8 +75,8 @@ QGroupBox {
     background-color: #0c1622;
     border: 1px solid #1e334a;
     border-radius: 8px;
-    margin-top: 18px;
-    padding: 16px 14px 14px 14px;
+    margin-top: 24px;
+    padding: 20px 14px 14px 14px;
     font-size: 12px;
     font-weight: bold;
     color: #38bdf8;
@@ -85,7 +85,8 @@ QGroupBox {
 QGroupBox::title {
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    padding: 2px 10px;
+    left: 12px;
+    padding: 3px 10px;
     background-color: #0e1c2c;
     border: 1px solid #1e334a;
     border-radius: 4px;
@@ -590,6 +591,26 @@ class ConfigDialog(QDialog):
         dispLayout.setSpacing(8)
         self.chkStartFullscreen = QCheckBox("Iniciar em tela cheia sem bordas (borderless fullscreen)")
         dispLayout.addWidget(self.chkStartFullscreen)
+
+        langRow = QHBoxLayout()
+        langRow.addWidget(QLabel("🌐 Idioma / Language:"))
+        self.cmbLanguage = QComboBox()
+        self._lang_options = [("pt-BR", "🇧🇷 Português (Brasil)"), ("en-US", "🇺🇸 English (US)")]
+        for _, label in self._lang_options:
+            self.cmbLanguage.addItem(label)
+        self.cmbLanguage.setMinimumHeight(32)
+        langRow.addWidget(self.cmbLanguage, 1)
+        dispLayout.addLayout(langRow)
+
+        tmRow = QHBoxLayout()
+        tmRow.addWidget(QLabel("🌗 Tema visual:"))
+        self.cmbThemeMode = QComboBox()
+        self._theme_modes = [("dark", "🌙 Escuro (Arctic Dark)"), ("light", "☀️ Claro (Arctic Light)")]
+        for _, label in self._theme_modes:
+            self.cmbThemeMode.addItem(label)
+        self.cmbThemeMode.setMinimumHeight(32)
+        tmRow.addWidget(self.cmbThemeMode, 1)
+        dispLayout.addLayout(tmRow)
         covRow = QHBoxLayout()
         covRow.addWidget(QLabel("Capa na Presa Sorteada — Largura:"))
         self.spinCoverWidth = QSpinBox()
@@ -691,6 +712,22 @@ class ConfigDialog(QDialog):
         speedRow.addWidget(QLabel("(padrão: 10 px/frame)"))
         speedRow.addStretch()
         rLayout.addLayout(speedRow)
+
+        ssRow = QHBoxLayout()
+        ssRow.addWidget(QLabel("🌌 Protetor de tela (After Dark):"))
+        self.cmbScreensaver = QComboBox()
+        self._screensaver_modes = [
+            ("flying_toasters", "🍞 Flying Toasters (padrão)"),
+            ("starfield",       "✨ Starfield Warp (espaço 3D)"),
+            ("fish_tank",       "🐟 Aquário (Fish Tank & bolhas)"),
+            ("bouncing_logos",  "📀 Bouncing Covers (DVD / quicando)"),
+            ("matrix_rain",     "🌧️ Digital Rain (chuva suave)"),
+        ]
+        for _, label in self._screensaver_modes:
+            self.cmbScreensaver.addItem(label)
+        self.cmbScreensaver.setMinimumHeight(32)
+        ssRow.addWidget(self.cmbScreensaver, 1)
+        rLayout.addLayout(ssRow)
 
         flyRow = QHBoxLayout()
         flyRow.addWidget(QLabel("🪁 Máx. Flying Toasters simultâneas:"))
@@ -1116,6 +1153,20 @@ class ConfigDialog(QDialog):
             exclude_window_from_capture(self)
         except Exception:
             pass
+        try:
+            from aesgard.i18n import get_language, translate_widget_tree, transform_qss_to_pastel_light, apply_pastel_theme_to_tree
+            translate_widget_tree(self, get_language())
+            if not hasattr(self, "_base_cfg_qss"):
+                self._base_cfg_qss = self.styleSheet()
+            mode = (getattr(self.config, 'themeMode', 'dark') or 'dark').strip().lower()
+            if mode == 'light':
+                self.setStyleSheet(transform_qss_to_pastel_light(self._base_cfg_qss))
+                apply_pastel_theme_to_tree(self, 'light')
+            else:
+                self.setStyleSheet(self._base_cfg_qss)
+                apply_pastel_theme_to_tree(self, 'dark')
+        except Exception:
+            pass
 
     def exec(self):
         from aesgard.privacy import is_obs_running
@@ -1152,6 +1203,10 @@ class ConfigDialog(QDialog):
         w_detail = max(1, min(3, int(getattr(cfg, 'wolf3dDetail', 2))))
         self.cmbWolfDetail.setCurrentIndex(w_detail - 1)
         self.chkStartFullscreen.setChecked(getattr(cfg, 'uiStartFullscreen', True))
+        cur_lang = (getattr(cfg, 'language', 'pt-BR') or 'pt-BR').strip().lower()
+        self.cmbLanguage.setCurrentIndex(1 if cur_lang.startswith('en') else 0)
+        cur_mode = (getattr(cfg, 'themeMode', 'dark') or 'dark').strip().lower()
+        self.cmbThemeMode.setCurrentIndex(1 if cur_mode == 'light' else 0)
         self.spinCoverWidth.setValue(getattr(cfg, 'uiCoverWidth', 160))
         self.spinCoverHeight.setValue(getattr(cfg, 'uiCoverHeight', 160))
         vol = int(sm.get_volume() * 100)
@@ -1165,6 +1220,11 @@ class ConfigDialog(QDialog):
         self.spinRouletteDur.setValue(getattr(cfg, 'streamerRouletteDurationMs', 2600))
         self.spinWinnerSpeed.setValue(int(round(getattr(cfg, 'wheelWinnerSpeed', 10.0))))
         self.spinMaxFlyers.setValue(getattr(cfg, 'wheelMaxFlyers', 10))
+        ss_mode = (getattr(cfg, 'wheelScreensaver', 'flying_toasters') or 'flying_toasters').strip().lower()
+        for idx, (code, _) in enumerate(self._screensaver_modes):
+            if code == ss_mode:
+                self.cmbScreensaver.setCurrentIndex(idx)
+                break
         self.chkWheelOnlyInstalledDefault.setChecked(getattr(cfg, 'wheelOnlyInstalledDefault', True))
         self.txtWheelMusic.setText(getattr(cfg, 'wheelMusicPath', 'assets/sounds/roletrando.wav'))
         
@@ -1233,12 +1293,15 @@ class ConfigDialog(QDialog):
                 "wheelMaxSlices": str(max(self.spinWheelMinSlices.value(), self.spinWheelMaxSlices.value())),
                 "wheelWinnerSpeed": str(self.spinWinnerSpeed.value()),
                 "wheelMaxFlyers": str(self.spinMaxFlyers.value()),
+                "wheelScreensaver": self._screensaver_modes[self.cmbScreensaver.currentIndex()][0],
                 "wheelOnlyInstalledDefault": str(self.chkWheelOnlyInstalledDefault.isChecked()),
                 "wheelMusicPath": self.txtWheelMusic.text().strip() or "assets/sounds/roletrando.wav",
                 "overlayChromaKey": self.comboChroma.currentText().split()[0]
             },
             "UI": {
                 "startFullscreen": str(self.chkStartFullscreen.isChecked()),
+                "language": self._lang_options[self.cmbLanguage.currentIndex()][0],
+                "themeMode": self._theme_modes[self.cmbThemeMode.currentIndex()][0],
                 "coverWidth": str(self.spinCoverWidth.value()),
                 "coverHeight": str(self.spinCoverHeight.value()),
                 "tableLimit": str(self.spinTableLimit.value()),
@@ -1277,6 +1340,20 @@ class ConfigDialog(QDialog):
         success = self.config.save_all_settings(settings)
         if success:
             try:
+                from aesgard.i18n import set_language, translate_widget_tree
+                lang_code = self._lang_options[self.cmbLanguage.currentIndex()][0]
+                set_language(lang_code)
+                translate_widget_tree(self, lang_code)
+                if self.dashboard and hasattr(self.dashboard, 'retranslateUi'):
+                    self.dashboard.retranslateUi()
+            except Exception:
+                pass
+            try:
+                if self.dashboard and hasattr(self.dashboard, 'applyThemeMode'):
+                    self.dashboard.applyThemeMode(self._theme_modes[self.cmbThemeMode.currentIndex()][0])
+            except Exception:
+                pass
+            try:
                 from aesgard.wheel_dialog import set_wolf_3d_detail
                 set_wolf_3d_detail(self.cmbWolfDetail.currentIndex() + 1)
             except Exception:
@@ -1300,6 +1377,8 @@ class ConfigDialog(QDialog):
                 self.dashboard.setBackgroundPreset(new_bg, new_op)
             if self.dashboard and hasattr(self.dashboard, 'refreshWheelCandidates'):
                 self.dashboard.refreshWheelCandidates()
+            if self.dashboard and hasattr(self.dashboard, 'wheel_panel') and hasattr(self.dashboard.wheel_panel, 'set_screensaver_mode'):
+                self.dashboard.wheel_panel.set_screensaver_mode(self._screensaver_modes[self.cmbScreensaver.currentIndex()][0])
 
             self.themeChanged.emit(new_bg, new_op, theme_sounds)
 
