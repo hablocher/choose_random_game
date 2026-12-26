@@ -259,13 +259,6 @@ class HeroCardWidget(QFrame):
         liveRow = QHBoxLayout()
         liveRow.setSpacing(6)
 
-        self.btnWheelOfFortune = QPushButton("🎡 Girar Roleta")
-        self.btnWheelOfFortune.setProperty("class", "ActionHubBtn")
-        self.btnWheelOfFortune.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnWheelOfFortune.setToolTip("Gira a Roda da Fortuna principal exibida na tela")
-        self.btnWheelOfFortune.clicked.connect(self.onOpenWheelOfFortune)
-        liveRow.addWidget(self.btnWheelOfFortune)
-
         self.btnSocialCard = QPushButton("📸 Card Social")
         self.btnSocialCard.setProperty("class", "ActionHubBtn")
         self.btnSocialCard.setCursor(Qt.CursorShape.PointingHandCursor)

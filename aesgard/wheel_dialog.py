@@ -6,9 +6,12 @@ tick sounds (optional / visual ticks), and custom candidate slices.
 
 import math
 import random
+import threading
+import logging
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QPointF, QRectF
 from PyQt6.QtGui import (
-    QColor, QPainter, QBrush, QPen, QFont, QPainterPath, QLinearGradient, QPolygonF
+    QColor, QPainter, QBrush, QPen, QFont, QPainterPath,
+    QLinearGradient, QRadialGradient, QPolygonF, QPixmap, QImage
 )
 from PyQt6.QtWidgets import (
     QDialog, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
@@ -18,16 +21,29 @@ from PyQt6.QtWidgets import (
 from aesgard.ui import formatDisplayName, detectPlatform
 from aesgard.sound import get_sound_manager
 
+logger = logging.getLogger(__name__)
+
 
 class SpinningWheelWidget(QWidget):
-    """Custom QWidget that draws a segmented spinning wheel with ease-out animation."""
+    """Stylized Wheel of Fortune widget with clipped game covers, LED rim lights,
+    winner glow, glass reflection, and smooth ease-out physics."""
     spinFinished = pyqtSignal(str)
+    coverReady = pyqtSignal(int, str, object)  # (generation, game_entry, QImage)
 
     # Caninos Brancos Arctic, Northern Lights & Klondike Gold palette
     PALETTE = [
-        QColor("#38bdf8"), QColor("#0284c7"), QColor("#10b981"), QColor("#f59e0b"),
-        QColor("#059669"), QColor("#7dd3fc"), QColor("#d97706"), QColor("#1d4ed8"),
-        QColor("#34d399"), QColor("#b45309"), QColor("#60a5fa"), QColor("#0d9488")
+        (QColor("#0ea5e9"), QColor("#0369a1")),
+        (QColor("#10b981"), QColor("#047857")),
+        (QColor("#f59e0b"), QColor("#b45309")),
+        (QColor("#6366f1"), QColor("#3730a3")),
+        (QColor("#06b6d4"), QColor("#0e7490")),
+        (QColor("#14b8a6"), QColor("#0f766e")),
+        (QColor("#d97706"), QColor("#92400e")),
+        (QColor("#3b82f6"), QColor("#1d4ed8")),
+        (QColor("#8b5cf6"), QColor("#5b21b6")),
+        (QColor("#ec4899"), QColor("#9d174d")),
+        (QColor("#38bdf8"), QColor("#075985")),
+        (QColor("#34d399"), QColor("#065f46")),
     ]
 
     def __init__(self, candidates: list[str], parent=None):
@@ -37,13 +53,73 @@ class SpinningWheelWidget(QWidget):
         self.angular_velocity = 0.0
         self.is_spinning = False
         self._last_slice_idx = -1
-        self.setMinimumSize(300, 300)
+        self._winner_idx = -1
+        self._led_phase = 0
+        self._cover_gen = 0
+        self._covers: dict[str, QPixmap] = {}
+
+        self.setMinimumSize(320, 320)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+
+        self.coverReady.connect(self._on_cover_ready)
 
         # Animation timer (approx 60 FPS)
         self.timer = QTimer(self)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._step_spin)
+
+        # Subtle idle LED marquee timer
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setInterval(260)
+        self._idle_timer.timeout.connect(self._tick_leds)
+        self._idle_timer.start()
+
+        self._load_covers_async()
+
+    def _tick_leds(self):
+        self._led_phase = (self._led_phase + 1) % 24
+        if not self.is_spinning:
+            self.update()
+
+    def _load_covers_async(self):
+        """Loads and scales candidate cover art off the GUI thread."""
+        self._cover_gen += 1
+        gen = self._cover_gen
+        targets = list(self.candidates)
+        if not targets:
+            return
+
+        def _worker():
+            try:
+                from aesgard.gameutil import findGameIcon
+            except Exception:
+                return
+            for entry in targets:
+                if gen != self._cover_gen:
+                    return
+                if entry in self._covers:
+                    continue
+                try:
+                    pil_img = findGameIcon(entry, coverSize=(200, 200))
+                    if pil_img is None:
+                        continue
+                    pil_img = pil_img.convert("RGBA")
+                    raw = pil_img.tobytes("raw", "RGBA")
+                    qimg = QImage(
+                        raw, pil_img.size[0], pil_img.size[1],
+                        QImage.Format.Format_RGBA8888
+                    ).copy()  # detach from raw buffer
+                    self.coverReady.emit(gen, entry, qimg)
+                except Exception as exc:
+                    logger.debug(f"Wheel cover load skipped for '{entry}': {exc}")
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_cover_ready(self, gen: int, entry: str, qimg):
+        if gen != self._cover_gen or qimg is None:
+            return
+        self._covers[entry] = QPixmap.fromImage(qimg)
+        self.update()
 
     def set_candidates(self, candidates: list[str]):
         """Updates the wheel slices dynamically when not spinning."""
@@ -51,12 +127,18 @@ class SpinningWheelWidget(QWidget):
             return
         self.candidates = list(candidates) if candidates else ["Jogo 1", "Jogo 2", "Jogo 3"]
         self._last_slice_idx = -1
+        self._winner_idx = -1
+        # Keep cached covers only for entries still on the wheel
+        keep = set(self.candidates)
+        self._covers = {k: v for k, v in self._covers.items() if k in keep}
+        self._load_covers_async()
         self.update()
 
     def start_spin(self):
         if self.is_spinning:
             return
         self.is_spinning = True
+        self._winner_idx = -1
         self._last_slice_idx = self._get_selected_index()
         # Random initial velocity between 28 and 42 degrees/frame + extra spins
         self.angular_velocity = random.uniform(28.0, 42.0)
@@ -74,7 +156,7 @@ class SpinningWheelWidget(QWidget):
     def _step_spin(self):
         if self.angular_velocity > 0.08:
             self.angle = (self.angle + self.angular_velocity) % 360.0
-            # Play tick sound whenever the top pointer crosses into a new slice
+            self._led_phase = (self._led_phase + (2 if self.angular_velocity > 10 else 1)) % 24
             curr_idx = self._get_selected_index()
             if curr_idx != self._last_slice_idx:
                 self._last_slice_idx = curr_idx
@@ -86,10 +168,10 @@ class SpinningWheelWidget(QWidget):
             self.angular_velocity *= 0.982
             self.update()
         else:
-            # Stopped
             self.angular_velocity = 0.0
             self.timer.stop()
             self.is_spinning = False
+            self._winner_idx = self._get_selected_index()
             self.update()
             try:
                 get_sound_manager().play("reveal")
@@ -108,55 +190,136 @@ class SpinningWheelWidget(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
         w = self.width()
         h = self.height()
-        size = min(w, h) - 40
-        center_x = w / 2.0
-        center_y = h / 2.0
+        size = max(180, min(w, h) - 52)
+        cx = w / 2.0
+        cy = h / 2.0 + 4.0
         radius = size / 2.0
 
         n = len(self.candidates)
         slice_angle = 360.0 / n if n > 0 else 360.0
 
-        # Draw outer glowing ring
-        ring_pen = QPen(QColor("#00f2fe"), 6)
-        painter.setPen(ring_pen)
-        painter.setBrush(QBrush(QColor("#0f172a")))
-        painter.drawEllipse(QPointF(center_x, center_y), radius + 8, radius + 8)
-
-        # Outer rim bolts
-        painter.save()
+        # 1. Soft Ambient Aurora Halo behind the wheel
+        halo_grad = QRadialGradient(QPointF(cx, cy), radius + 34)
+        halo_grad.setColorAt(0.72, QColor(56, 189, 248, 85))
+        halo_grad.setColorAt(0.86, QColor(16, 185, 129, 45))
+        halo_grad.setColorAt(1.0, QColor(0, 0, 0, 0))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QBrush(QColor("#38bdf8")))
-        for i in range(16):
-            bolt_deg = math.radians(i * (360 / 16))
-            bx = center_x + (radius + 8) * math.cos(bolt_deg)
-            by = center_y + (radius + 8) * math.sin(bolt_deg)
-            painter.drawEllipse(QPointF(bx, by), 3, 3)
-        painter.restore()
+        painter.setBrush(QBrush(halo_grad))
+        painter.drawEllipse(QPointF(cx, cy), radius + 34, radius + 34)
 
-        # Draw Wheel Slices
-        rect = QRectF(center_x - radius, center_y - radius, radius * 2, radius * 2)
+        # 2. Outer Dark Metallic Bezel
+        bezel_r = radius + 16
+        bezel_grad = QLinearGradient(cx - bezel_r, cy - bezel_r, cx + bezel_r, cy + bezel_r)
+        bezel_grad.setColorAt(0.0, QColor("#1e293b"))
+        bezel_grad.setColorAt(0.5, QColor("#070d16"))
+        bezel_grad.setColorAt(1.0, QColor("#0f2238"))
+        painter.setPen(QPen(QColor("#38bdf8"), 2.5))
+        painter.setBrush(QBrush(bezel_grad))
+        painter.drawEllipse(QPointF(cx, cy), bezel_r, bezel_r)
+
+        # Inner recessed track ring
+        painter.setPen(QPen(QColor("#020617"), 4))
+        painter.setBrush(QBrush(QColor("#090f1a")))
+        painter.drawEllipse(QPointF(cx, cy), radius + 4, radius + 4)
+
+        # 3. Chasing LED Bulbs around the bezel
+        led_count = 24
+        for i in range(led_count):
+            ang = math.radians(i * (360.0 / led_count))
+            bx = cx + (radius + 10) * math.cos(ang)
+            by = cy + (radius + 10) * math.sin(ang)
+
+            is_lit = ((i + self._led_phase) % 3 == 0)
+            if self._winner_idx >= 0 and not self.is_spinning:
+                led_color = QColor("#fbbf24") if ((i + self._led_phase) % 2 == 0) else QColor("#34d399")
+                is_lit = True
+            elif is_lit:
+                led_color = QColor("#38bdf8") if (i % 2 == 0) else QColor("#fbbf24")
+            else:
+                led_color = QColor("#1e293b")
+
+            if is_lit:
+                glow = QRadialGradient(QPointF(bx, by), 7)
+                glow.setColorAt(0.0, QColor(led_color.red(), led_color.green(), led_color.blue(), 170))
+                glow.setColorAt(1.0, QColor(led_color.red(), led_color.green(), led_color.blue(), 0))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QBrush(glow))
+                painter.drawEllipse(QPointF(bx, by), 7, 7)
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(led_color))
+            painter.drawEllipse(QPointF(bx, by), 3.0 if is_lit else 2.2, 3.0 if is_lit else 2.2)
+
+        # 4. Draw Wheel Slices (with clipped game covers!)
+        rect = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
         font_pt = max(7, min(10, int(radius / 18)))
 
         for i, cand in enumerate(self.candidates):
             start_deg = (self.angle + i * slice_angle) % 360.0
-            color = self.PALETTE[i % len(self.PALETTE)]
-            
-            # Subtle gradient for 3D slice effect
+            c_light, c_dark = self.PALETTE[i % len(self.PALETTE)]
+            is_winner_slice = (i == self._winner_idx and not self.is_spinning)
+
             slice_path = QPainterPath()
-            slice_path.moveTo(center_x, center_y)
+            slice_path.moveTo(cx, cy)
             slice_path.arcTo(rect, start_deg, slice_angle)
             slice_path.closeSubpath()
 
-            painter.setPen(QPen(QColor("#090d16"), 2))
-            painter.setBrush(QBrush(color))
+            # Base radial gradient fill
+            mid_rad = math.radians(start_deg + slice_angle / 2.0)
+            gx = cx + radius * 0.65 * math.cos(mid_rad)
+            gy = cy - radius * 0.65 * math.sin(mid_rad)
+            slice_grad = QRadialGradient(QPointF(gx, gy), radius * 0.9)
+            slice_grad.setColorAt(0.0, c_light)
+            slice_grad.setColorAt(1.0, c_dark)
+
+            painter.save()
+            painter.setClipPath(slice_path)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(slice_grad))
             painter.drawPath(slice_path)
 
-            # Draw candidate label along slice radius
+            # Draw game cover clipped inside slice!
+            pix = self._covers.get(cand)
+            if pix and not pix.isNull():
+                painter.save()
+                painter.translate(cx, cy)
+                painter.rotate(-(start_deg + slice_angle / 2.0))
+                # Position cover along outer 70% of slice radius
+                cover_size = max(56, min(radius * 0.68, radius * math.radians(slice_angle) * 1.45))
+                cover_rect = QRectF(radius * 0.34, -cover_size / 2.0, radius * 0.64, cover_size)
+                painter.setOpacity(0.82)
+                painter.drawPixmap(cover_rect, pix, QRectF(0, 0, pix.width(), pix.height()))
+                painter.restore()
+
+                # Dark gradient scrim so label text remains super legible
+                scrim = QRadialGradient(QPointF(cx, cy), radius)
+                scrim.setColorAt(0.22, QColor(7, 13, 22, 220))
+                scrim.setColorAt(0.65, QColor(7, 13, 22, 115))
+                scrim.setColorAt(1.0, QColor(7, 13, 22, 150))
+                painter.setBrush(QBrush(scrim))
+                painter.drawPath(slice_path)
+
+            # Subtle inner color tint for cohesion
+            if is_winner_slice:
+                painter.setBrush(QColor(251, 191, 36, 48))
+                painter.drawPath(slice_path)
+
+            painter.restore()
+
+            # Crisp slice border (gold glow on winner)
+            border_color = QColor("#fbbf24") if is_winner_slice else QColor(226, 236, 245, 110)
+            border_width = 3.2 if is_winner_slice else 1.5
+            painter.setPen(QPen(border_color, border_width))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawPath(slice_path)
+
+            # Draw candidate title along slice radius with soft text shadow
             painter.save()
-            painter.translate(center_x, center_y)
+            painter.translate(cx, cy)
             painter.rotate(-(start_deg + slice_angle / 2.0))
 
             label = formatDisplayName(cand)
@@ -164,40 +327,87 @@ class SpinningWheelWidget(QWidget):
             if len(label) > max_chars:
                 label = label[:max_chars - 2] + ".."
 
-            painter.setPen(QColor("#ffffff"))
-            font = QFont("Segoe UI", font_pt, QFont.Weight.Bold)
+            font = QFont("Segoe UI", font_pt, QFont.Weight.ExtraBold)
             painter.setFont(font)
-            # Text position along the arm
-            text_rect = QRectF(radius * 0.28, -12, radius * 0.66, 24)
+            text_rect = QRectF(radius * 0.27, -12, radius * 0.67, 24)
+            # Shadow
+            painter.setPen(QColor(0, 0, 0, 210))
+            painter.drawText(text_rect.translated(1.2, 1.2), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
+            # Main label
+            painter.setPen(QColor("#fef08a") if is_winner_slice else QColor("#ffffff"))
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
             painter.restore()
 
-        # Center Hub (metallic dome)
-        hub_radius = radius * 0.22
-        hub_grad = QLinearGradient(center_x - hub_radius, center_y - hub_radius, center_x + hub_radius, center_y + hub_radius)
+        # 5. Subtle Glass Specular Reflection Arc (upper-left arcade gloss)
+        painter.save()
+        gloss_path = QPainterPath()
+        gloss_path.addEllipse(QPointF(cx, cy), radius, radius)
+        painter.setClipPath(gloss_path)
+        gloss_grad = QLinearGradient(cx, cy - radius, cx, cy)
+        gloss_grad.setColorAt(0.0, QColor(255, 255, 255, 36))
+        gloss_grad.setColorAt(0.55, QColor(255, 255, 255, 8))
+        gloss_grad.setColorAt(1.0, QColor(255, 255, 255, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(gloss_grad))
+        painter.drawEllipse(QPointF(cx, cy - radius * 0.35), radius * 0.95, radius * 0.65)
+        painter.restore()
+
+        # 6. Inner Center Hub (metallic dome + neon ring + wolf badge)
+        hub_r = radius * 0.21
+        hub_shadow = QRadialGradient(QPointF(cx, cy + 3), hub_r + 8)
+        hub_shadow.setColorAt(0.0, QColor(0, 0, 0, 170))
+        hub_shadow.setColorAt(1.0, QColor(0, 0, 0, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(hub_shadow))
+        painter.drawEllipse(QPointF(cx, cy + 3), hub_r + 8, hub_r + 8)
+
+        hub_grad = QRadialGradient(QPointF(cx - hub_r * 0.3, cy - hub_r * 0.3), hub_r * 1.4)
         hub_grad.setColorAt(0.0, QColor("#334155"))
-        hub_grad.setColorAt(0.5, QColor("#0f172a"))
-        hub_grad.setColorAt(1.0, QColor("#1e293b"))
-
-        painter.setPen(QPen(QColor("#00f2fe"), 3))
+        hub_grad.setColorAt(0.55, QColor("#0f172a"))
+        hub_grad.setColorAt(1.0, QColor("#020617"))
+        hub_border = QColor("#fbbf24") if (self._winner_idx >= 0 and not self.is_spinning) else QColor("#00f2fe")
+        painter.setPen(QPen(hub_border, 3.2))
         painter.setBrush(QBrush(hub_grad))
-        painter.drawEllipse(QPointF(center_x, center_y), hub_radius, hub_radius)
+        painter.drawEllipse(QPointF(cx, cy), hub_r, hub_r)
 
-        # Center neon icon / text
-        painter.setPen(QColor("#38bdf8"))
-        painter.setFont(QFont("Segoe UI", 12, QFont.Weight.ExtraBold))
-        painter.drawText(QRectF(center_x - hub_radius, center_y - hub_radius, hub_radius * 2, hub_radius * 2),
-                         Qt.AlignmentFlag.AlignCenter, "⚡")
+        # Inner hub ring
+        painter.setPen(QPen(QColor(125, 211, 252, 90), 1.2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawEllipse(QPointF(cx, cy), hub_r * 0.78, hub_r * 0.78)
 
-        # Pointer Arrow at Top (pointing down into the rim)
-        pointer = QPolygonF([
-            QPointF(center_x, center_y - radius + 10),       # Tip pointing down
-            QPointF(center_x - 14, center_y - radius - 16), # Left ear
-            QPointF(center_x + 14, center_y - radius - 16)  # Right ear
+        # Center emblem
+        painter.setPen(QColor("#f0f9ff"))
+        painter.setFont(QFont("Segoe UI Emoji", max(12, int(hub_r * 0.62))))
+        painter.drawText(QRectF(cx - hub_r, cy - hub_r, hub_r * 2, hub_r * 2),
+                         Qt.AlignmentFlag.AlignCenter, "🐺")
+
+        # 7. Luxury 3D Top Pointer Arrow (with drop shadow & metallic gradient)
+        ptr_shadow = QPolygonF([
+            QPointF(cx, cy - radius + 18),
+            QPointF(cx - 17, cy - radius - 14),
+            QPointF(cx + 17, cy - radius - 14)
         ])
-        painter.setPen(QPen(QColor("#ffffff"), 2))
-        painter.setBrush(QBrush(QColor("#ef4444")))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 140))
+        painter.drawPolygon(ptr_shadow)
+
+        pointer = QPolygonF([
+            QPointF(cx, cy - radius + 14),
+            QPointF(cx - 16, cy - radius - 16),
+            QPointF(cx + 16, cy - radius - 16)
+        ])
+        ptr_grad = QLinearGradient(cx - 16, cy - radius - 16, cx + 16, cy - radius + 14)
+        ptr_grad.setColorAt(0.0, QColor("#fbbf24"))
+        ptr_grad.setColorAt(0.45, QColor("#ef4444"))
+        ptr_grad.setColorAt(1.0, QColor("#991b1b"))
+        painter.setPen(QPen(QColor("#fef08a"), 2.2))
+        painter.setBrush(QBrush(ptr_grad))
         painter.drawPolygon(pointer)
+
+        # Rivet pin on pointer base
+        painter.setPen(QPen(QColor("#ffffff"), 1))
+        painter.setBrush(QBrush(QColor("#fde68a")))
+        painter.drawEllipse(QPointF(cx, cy - radius - 9), 3.2, 3.2)
 
 
 class WheelPanelWidget(QFrame):

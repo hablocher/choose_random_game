@@ -570,10 +570,11 @@ def extractEntryGameTitle(entry: str) -> str:
     """Extracts human-readable game title from any library entry string."""
     if entry.startswith("playnite:"):
         parts = entry.split(":")
+        # Format is playnite:<Game Name>:<GUID> (name may contain colons)
         if len(parts) >= 3:
-            return parts[2]
+            return ":".join(parts[1:-1]).strip()
         elif len(parts) >= 2:
-            return parts[1]
+            return parts[1].strip()
         return entry
     elif entry.startswith("link::"):
         clean_path = entry[len("link::"):]
@@ -591,6 +592,7 @@ def extractEntryGameTitle(entry: str) -> str:
 def isGotyInstalledInLibrary(gotyTitle: str, userGamesList: List[str]) -> Tuple[bool, Optional[str]]:
     """
     Checks if a GOTY game matches any entry currently in the user's library with high fidelity.
+    Always prioritizes Playnite entries ('playnite:') over local/link/eXoDOS entries.
     Returns (is_installed: bool, matched_library_entry: str or None).
     """
     clean_goty = cleanTitleForMatch(gotyTitle)
@@ -598,7 +600,13 @@ def isGotyInstalledInLibrary(gotyTitle: str, userGamesList: List[str]) -> Tuple[
     if not clean_goty or len(clean_goty) < 3:
         return (False, None)
 
-    for entry in userGamesList:
+    # Sort candidates so Playnite entries are always matched first
+    ordered_games = sorted(
+        userGamesList,
+        key=lambda e: (0 if str(e).lower().startswith("playnite:") else 1)
+    )
+
+    for entry in ordered_games:
         entry_title = extractEntryGameTitle(entry)
         clean_entry = cleanTitleForMatch(entry_title)
         entry_num = extractTitleNumber(entry_title)
@@ -655,9 +663,13 @@ def initGotyDatabase(conn: sqlite3.Connection, userGamesList: Optional[List[str]
             );
         """)
 
-        # Fast in-memory parsing of active user games
+        # Fast in-memory parsing of active user games (Playnite entries prioritized first)
+        ordered_user_games = sorted(
+            user_games,
+            key=lambda e: (0 if str(e).lower().startswith("playnite:") else 1)
+        )
         parsed_library = []
-        for entry in user_games:
+        for entry in ordered_user_games:
             title = extractEntryGameTitle(entry)
             clean = cleanTitleForMatch(title)
             num = extractTitleNumber(title)
@@ -722,6 +734,80 @@ def initGotyDatabase(conn: sqlite3.Connection, userGamesList: Optional[List[str]
         cursor.close()
 
 
+
+def upsertGotyGame(conn: sqlite3.Connection, item: Dict, userGamesList: Optional[List[str]] = None) -> Tuple[bool, Optional[str]]:
+    """
+    Inserts or updates a single custom GOTY entry in GotyGames and checks
+    whether it matches a game in userGamesList.
+    Returns (is_installed, matched_library_entry).
+    """
+    title = (item.get("title") or "").strip()
+    if not title:
+        raise ValueError("O título do jogo é obrigatório.")
+    year = int(item.get("year") or 2025)
+    developer = (item.get("developer") or "").strip()
+    genre = (item.get("genre") or "").strip()
+    platform = (item.get("platform") or "").strip()
+    awards = (item.get("awards") or "").strip()
+    summary = (item.get("summary") or "").strip()
+
+    is_inst, matched = isGotyInstalledInLibrary(title, userGamesList or [])
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            INSERT INTO GotyGames (year, title, developer, genre, platform, awards, summary, is_installed, library_entry)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(title) DO UPDATE SET
+                year = excluded.year,
+                developer = excluded.developer,
+                genre = excluded.genre,
+                platform = excluded.platform,
+                awards = excluded.awards,
+                summary = excluded.summary,
+                is_installed = excluded.is_installed,
+                library_entry = excluded.library_entry;
+        """, (year, title, developer, genre, platform, awards, summary, 1 if is_inst else 0, matched or ""))
+        conn.commit()
+    finally:
+        cursor.close()
+    return is_inst, matched
+
+
+def resyncGotyWithLibrary(conn: sqlite3.Connection, userGamesList: List[str]) -> Dict:
+    """
+    Re-evaluates is_installed and library_entry for ALL rows currently in GotyGames
+    (both seeded catalog and manually added GOTYs) against userGamesList.
+    """
+    initGotyDatabase(conn, userGamesList=userGamesList)
+    parsed_library = []
+    for entry in (userGamesList or []):
+        title = extractEntryGameTitle(entry)
+        clean = cleanTitleForMatch(title)
+        num = extractTitleNumber(title)
+        if clean and len(clean) >= 3:
+            parsed_library.append((entry, title, clean, num))
+
+    cursor = conn.cursor()
+    total = 0
+    installed_count = 0
+    try:
+        cursor.execute("SELECT id, title FROM GotyGames")
+        rows = cursor.fetchall()
+        total = len(rows)
+        for rid, goty_title in rows:
+            is_inst, found = isGotyInstalledInLibrary(goty_title, userGamesList or [])
+            if is_inst:
+                installed_count += 1
+            cursor.execute(
+                "UPDATE GotyGames SET is_installed = ?, library_entry = ? WHERE id = ?",
+                (1 if is_inst else 0, found or "", rid)
+            )
+        conn.commit()
+    finally:
+        cursor.close()
+    return {"total": total, "installed": installed_count}
+
+
 def getRandomGoty(conn: sqlite3.Connection) -> Optional[Dict]:
     """Retrieves a random Game of the Year from the database."""
     cursor = conn.cursor()
@@ -749,6 +835,80 @@ def getRandomGoty(conn: sqlite3.Connection) -> Optional[Dict]:
     finally:
         cursor.close()
 
+
+
+def upsertGotyGame(conn: sqlite3.Connection, item: Dict, userGamesList: Optional[List[str]] = None) -> Tuple[bool, Optional[str]]:
+    """
+    Inserts or updates a single custom GOTY entry in GotyGames and checks
+    whether it matches a game in userGamesList.
+    Returns (is_installed, matched_library_entry).
+    """
+    title = (item.get("title") or "").strip()
+    if not title:
+        raise ValueError("O título do jogo é obrigatório.")
+    year = int(item.get("year") or 2025)
+    developer = (item.get("developer") or "").strip()
+    genre = (item.get("genre") or "").strip()
+    platform = (item.get("platform") or "").strip()
+    awards = (item.get("awards") or "").strip()
+    summary = (item.get("summary") or "").strip()
+
+    is_inst, matched = isGotyInstalledInLibrary(title, userGamesList or [])
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            INSERT INTO GotyGames (year, title, developer, genre, platform, awards, summary, is_installed, library_entry)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(title) DO UPDATE SET
+                year = excluded.year,
+                developer = excluded.developer,
+                genre = excluded.genre,
+                platform = excluded.platform,
+                awards = excluded.awards,
+                summary = excluded.summary,
+                is_installed = excluded.is_installed,
+                library_entry = excluded.library_entry;
+        """, (year, title, developer, genre, platform, awards, summary, 1 if is_inst else 0, matched or ""))
+        conn.commit()
+    finally:
+        cursor.close()
+    return is_inst, matched
+
+
+def resyncGotyWithLibrary(conn: sqlite3.Connection, userGamesList: List[str]) -> Dict:
+    """
+    Re-evaluates is_installed and library_entry for ALL rows currently in GotyGames
+    (both seeded catalog and manually added GOTYs) against userGamesList.
+    """
+    initGotyDatabase(conn, userGamesList=userGamesList)
+    parsed_library = []
+    for entry in (userGamesList or []):
+        title = extractEntryGameTitle(entry)
+        clean = cleanTitleForMatch(title)
+        num = extractTitleNumber(title)
+        if clean and len(clean) >= 3:
+            parsed_library.append((entry, title, clean, num))
+
+    cursor = conn.cursor()
+    total = 0
+    installed_count = 0
+    try:
+        cursor.execute("SELECT id, title FROM GotyGames")
+        rows = cursor.fetchall()
+        total = len(rows)
+        for rid, goty_title in rows:
+            is_inst, found = isGotyInstalledInLibrary(goty_title, userGamesList or [])
+            if is_inst:
+                installed_count += 1
+            cursor.execute(
+                "UPDATE GotyGames SET is_installed = ?, library_entry = ? WHERE id = ?",
+                (1 if is_inst else 0, found or "", rid)
+            )
+        conn.commit()
+    finally:
+        cursor.close()
+    return {"total": total, "installed": installed_count}
+
 def getAllGotys(conn: sqlite3.Connection) -> List[Dict]:
     """Retrieves all GOTY games sorted descending by year."""
     cursor = conn.cursor()
@@ -775,3 +935,76 @@ def getAllGotys(conn: sqlite3.Connection) -> List[Dict]:
         return []
     finally:
         cursor.close()
+
+
+def upsertGotyGame(conn: sqlite3.Connection, item: Dict, userGamesList: Optional[List[str]] = None) -> Tuple[bool, Optional[str]]:
+    """
+    Inserts or updates a single custom GOTY entry in GotyGames and checks
+    whether it matches a game in userGamesList.
+    Returns (is_installed, matched_library_entry).
+    """
+    title = (item.get("title") or "").strip()
+    if not title:
+        raise ValueError("O título do jogo é obrigatório.")
+    year = int(item.get("year") or 2025)
+    developer = (item.get("developer") or "").strip()
+    genre = (item.get("genre") or "").strip()
+    platform = (item.get("platform") or "").strip()
+    awards = (item.get("awards") or "").strip()
+    summary = (item.get("summary") or "").strip()
+
+    is_inst, matched = isGotyInstalledInLibrary(title, userGamesList or [])
+    cursor = conn.cursor()
+    try:
+        cursor.execute("""
+            INSERT INTO GotyGames (year, title, developer, genre, platform, awards, summary, is_installed, library_entry)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(title) DO UPDATE SET
+                year = excluded.year,
+                developer = excluded.developer,
+                genre = excluded.genre,
+                platform = excluded.platform,
+                awards = excluded.awards,
+                summary = excluded.summary,
+                is_installed = excluded.is_installed,
+                library_entry = excluded.library_entry;
+        """, (year, title, developer, genre, platform, awards, summary, 1 if is_inst else 0, matched or ""))
+        conn.commit()
+    finally:
+        cursor.close()
+    return is_inst, matched
+
+
+def resyncGotyWithLibrary(conn: sqlite3.Connection, userGamesList: List[str]) -> Dict:
+    """
+    Re-evaluates is_installed and library_entry for ALL rows currently in GotyGames
+    (both seeded catalog and manually added GOTYs) against userGamesList.
+    """
+    initGotyDatabase(conn, userGamesList=userGamesList)
+    parsed_library = []
+    for entry in (userGamesList or []):
+        title = extractEntryGameTitle(entry)
+        clean = cleanTitleForMatch(title)
+        num = extractTitleNumber(title)
+        if clean and len(clean) >= 3:
+            parsed_library.append((entry, title, clean, num))
+
+    cursor = conn.cursor()
+    total = 0
+    installed_count = 0
+    try:
+        cursor.execute("SELECT id, title FROM GotyGames")
+        rows = cursor.fetchall()
+        total = len(rows)
+        for rid, goty_title in rows:
+            is_inst, found = isGotyInstalledInLibrary(goty_title, userGamesList or [])
+            if is_inst:
+                installed_count += 1
+            cursor.execute(
+                "UPDATE GotyGames SET is_installed = ?, library_entry = ? WHERE id = ?",
+                (1 if is_inst else 0, found or "", rid)
+            )
+        conn.commit()
+    finally:
+        cursor.close()
+    return {"total": total, "installed": installed_count}

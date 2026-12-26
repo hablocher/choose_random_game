@@ -517,6 +517,59 @@ def getDatabaseStats():
             conn.close()
     return stats
 
+def getSourceSummary():
+    """
+    Returns per-source counts for active and logically deleted games,
+    including a DOSBox sub-count for 'local'.
+    """
+    summary = []
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(f"""
+            SELECT
+                COALESCE(NULLIF(source, ''), 'local') AS src,
+                COUNT(*) AS total,
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 THEN 1 ELSE 0 END), 0) AS active,
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 1 THEN 1 ELSE 0 END), 0) AS deleted,
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND installed = 1 THEN 1 ELSE 0 END), 0) AS installed,
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND installed = 0 THEN 1 ELSE 0 END), 0) AS uninstalled,
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND COALESCE(timesPlayed, 0) > 0 THEN 1 ELSE 0 END), 0) AS played
+            FROM {TABLE_NAME}
+            GROUP BY src
+            ORDER BY active DESC, total DESC
+        """)
+        for row in cursor.fetchall():
+            summary.append({
+                "source": row[0],
+                "total": row[1] or 0,
+                "active": row[2] or 0,
+                "deleted": row[3] or 0,
+                "installed": row[4] or 0,
+                "uninstalled": row[5] or 0,
+                "played": row[6] or 0,
+            })
+
+        cursor.execute(
+            f"SELECT COUNT(*) FROM {TABLE_NAME} "
+            f"WHERE COALESCE(NULLIF(source, ''), 'local') = 'local' "
+            f"AND COALESCE(is_deleted, 0) = 0 "
+            f"AND LOWER(gameName) LIKE '%dosbox%'"
+        )
+        dosbox_active = (cursor.fetchone() or [0])[0] or 0
+        for item in summary:
+            if item["source"] == "local":
+                item["dosbox_active"] = dosbox_active
+        cursor.close()
+    except Exception as e:
+        logger.error(f"Error computing source summary: {e}")
+    finally:
+        if conn:
+            conn.close()
+    return summary
+
+
 def getInstalledGamesSet():
     """Returns a set of all active gameNames where installed = 1."""
     conn = None

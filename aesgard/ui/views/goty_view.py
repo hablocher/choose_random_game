@@ -7,12 +7,14 @@ import logging
 import webbrowser
 from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QFrame,
-    QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView
+    QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView, QDialog,
+    QFormLayout, QSpinBox, QTextEdit, QMessageBox
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QPixmap, QImage, QColor
 
-from aesgard.database import getRandomGoty, getAllGotys
+from aesgard.database import getRandomGoty, getAllGotys, getInstalledGamesSet, opencon
+from aesgard.goty import upsertGotyGame, resyncGotyWithLibrary
 from aesgard.gameutil import executeGame, findGameIcon
 from aesgard.intel_dialog import GameIntelDialog
 from aesgard.sound import get_sound_manager
@@ -139,6 +141,20 @@ class GotyView(QWidget):
         tHeader.addWidget(tTitle)
         tHeader.addStretch()
 
+        self.btnRefreshGoty = QPushButton("🔄 Atualizar GOTY")
+        self.btnRefreshGoty.setObjectName("BtnSecondary")
+        self.btnRefreshGoty.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnRefreshGoty.setToolTip("Re-sincroniza todos os vencedores GOTY com os jogos ativos instalados na sua biblioteca")
+        self.btnRefreshGoty.clicked.connect(self.onResyncGoty)
+        tHeader.addWidget(self.btnRefreshGoty)
+
+        self.btnAddGoty = QPushButton("➕ Adicionar GOTY")
+        self.btnAddGoty.setObjectName("BtnSecondary")
+        self.btnAddGoty.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnAddGoty.setToolTip("Adiciona ou edita um vencedor GOTY (ex.: 2025, 2026) no Hall da Fama")
+        self.btnAddGoty.clicked.connect(self.onAddGotyDialog)
+        tHeader.addWidget(self.btnAddGoty)
+
         self.gotySearchBox = QLineEdit()
         self.gotySearchBox.setPlaceholderText("🔍 Filtrar vencedores por nome ou ano...")
         self.gotySearchBox.setFixedWidth(280)
@@ -213,9 +229,23 @@ class GotyView(QWidget):
     def onPlayGoty(self):
         if not self.currentGoty or not self.currentGoty.get('is_installed'):
             return
-        target = self.currentGoty.get('library_entry')
+        target = self.currentGoty.get('library_entry') or ""
+        # Always prefer launching GOTYs through Playnite when a Playnite entry exists
+        if not target.lower().startswith("playnite:"):
+            try:
+                from aesgard.goty import isGotyInstalledInLibrary
+                playnite_games = [
+                    g for g in getInstalledGamesSet()
+                    if str(g).lower().startswith("playnite:")
+                ]
+                found_pn, pn_entry = isGotyInstalledInLibrary(self.currentGoty.get('title', ''), playnite_games)
+                if found_pn and pn_entry:
+                    target = pn_entry
+            except Exception as e:
+                logger.debug(f"Could not resolve Playnite entry for GOTY: {e}")
+
         if target:
-            logger.info(f"Launching GOTY game: {target}")
+            logger.info(f"Launching GOTY game (preferred Playnite): {target}")
             if hasattr(self.dashboard, 'startGameplaySession'):
                 self.dashboard.startGameplaySession(target)
             self.dashboard.showMinimized()
@@ -273,6 +303,111 @@ class GotyView(QWidget):
             self.gotyTable.setItem(row, 3, genreItem)
             self.gotyTable.setItem(row, 4, awardsItem)
             self.gotyTable.setItem(row, 5, instItem)
+
+    def onResyncGoty(self):
+        get_sound_manager().play("click")
+        try:
+            installed_games = list(getInstalledGamesSet())
+            if not installed_games:
+                installed_games = list(getattr(self.dashboard, 'content', []))
+            conn = opencon()
+            try:
+                res = resyncGotyWithLibrary(conn, installed_games)
+            finally:
+                conn.close()
+            self.refreshGotyTable()
+            if self.currentGoty:
+                updated = next((g for g in getAllGotys() if g['title'] == self.currentGoty['title']), None)
+                if updated:
+                    self.currentGoty = updated
+                    self.updateGotyDisplay(updated)
+            QMessageBox.information(
+                self,
+                "GOTY Atualizado",
+                f"Hall da Fama re-sincronizado com sua biblioteca!<br><br>"
+                f"• Total de GOTYs: <b>{res['total']}</b><br>"
+                f"• Encontrados instalados no seu PC: <b>{res['installed']}</b>"
+            )
+        except Exception as e:
+            logger.exception("Error resyncing GOTY games")
+            QMessageBox.warning(self, "Erro ao Atualizar GOTY", str(e))
+
+    def onAddGotyDialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Adicionar / Atualizar GOTY")
+        dlg.setMinimumWidth(460)
+        dlg.setStyleSheet("QDialog { background-color: #0b131f; color: #e2ecf5; }")
+
+        form = QFormLayout(dlg)
+        form.setContentsMargins(18, 18, 18, 18)
+        form.setSpacing(10)
+
+        spinYear = QSpinBox()
+        spinYear.setRange(1970, 2100)
+        spinYear.setValue(2025)
+        editTitle = QLineEdit()
+        editTitle.setPlaceholderText("Ex.: Clair Obscur: Expedition 33")
+        editDev = QLineEdit()
+        editDev.setPlaceholderText("Estúdio / Desenvolvedora")
+        editGenre = QLineEdit()
+        editGenre.setPlaceholderText("Ex.: RPG, Ação, Aventura")
+        editPlatform = QLineEdit()
+        editPlatform.setPlaceholderText("Ex.: PC / PS5 / Xbox")
+        editAwards = QLineEdit()
+        editAwards.setPlaceholderText("Ex.: The Game Awards (GOTY)")
+        editSummary = QTextEdit()
+        editSummary.setFixedHeight(80)
+        editSummary.setPlaceholderText("Resumo curto do jogo...")
+
+        form.addRow("Ano:", spinYear)
+        form.addRow("Título *:", editTitle)
+        form.addRow("Desenvolvedora:", editDev)
+        form.addRow("Gênero:", editGenre)
+        form.addRow("Plataforma:", editPlatform)
+        form.addRow("Premiações:", editAwards)
+        form.addRow("Resumo:", editSummary)
+
+        btns = QHBoxLayout()
+        btns.addStretch()
+        btnCancel = QPushButton("Cancelar")
+        btnCancel.setObjectName("BtnSecondary")
+        btnCancel.clicked.connect(dlg.reject)
+        btnSave = QPushButton("💾 Salvar GOTY")
+        btnSave.setObjectName("BtnGoty")
+        btnSave.clicked.connect(dlg.accept)
+        btns.addWidget(btnCancel)
+        btns.addWidget(btnSave)
+        form.addRow(btns)
+
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        title = editTitle.text().strip()
+        if not title:
+            QMessageBox.warning(self, "Campo Obrigatório", "Informe o título do jogo GOTY.")
+            return
+
+        item = {
+            "year": spinYear.value(),
+            "title": title,
+            "developer": editDev.text().strip(),
+            "genre": editGenre.text().strip(),
+            "platform": editPlatform.text().strip(),
+            "awards": editAwards.text().strip(),
+            "summary": editSummary.toPlainText().strip(),
+        }
+        try:
+            installed_games = list(getInstalledGamesSet()) or list(getattr(self.dashboard, 'content', []))
+            conn = opencon()
+            try:
+                is_inst, _ = upsertGotyGame(conn, item, installed_games)
+            finally:
+                conn.close()
+            self.refreshGotyTable()
+            status_msg = "✔ Encontrado instalado no seu PC!" if is_inst else "Não encontrado instalado no momento."
+            QMessageBox.information(self, "GOTY Salvo", f"<b>{title} ({item['year']})</b> salvo no Hall da Fama!\n\n{status_msg}")
+        except Exception as e:
+            QMessageBox.warning(self, "Erro ao Salvar GOTY", str(e))
 
     def onGotySearchChanged(self, text):
         self.refreshGotyTable()
