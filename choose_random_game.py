@@ -8,8 +8,7 @@ Inicia o Painel Selvagem do Canino Gaming.
 import sys
 import logging
 
-from aesgard.playnite import loadPlayniteGames, formatPlayniteEntries, getDefaultPlaynitePath
-from aesgard.gameutil import prepareContent, preparelinksList, chooseGame
+from aesgard.gameutil import scanAllSources, chooseGame
 from aesgard.util import writeListToFile, LogException
 from aesgard.database import init as databaseInit, importContentToDatabase, syncGotyGames
 from aesgard.ui import showChoosedGame
@@ -40,65 +39,25 @@ def run(argv):
         LogException("Error initializing database!", e)
         return
         
-    # 2. Query Playnite Library (Unifies Steam, GOG, Epic, Emulators, etc.)
-    playniteEntries = []
-    playniteEntriesWithStatus = []
-    if getattr(config, 'playniteEnabled', True):
-        try:
-            playnite_path = config.playnitePath or getDefaultPlaynitePath()
-            playnite_games = loadPlayniteGames(
-                playnitePath=playnite_path,
-                onlyInstalled=config.playniteOnlyInstalled,
-                exportJsonPath=config.playniteExportJson
-            )
-            playniteEntriesWithStatus = formatPlayniteEntries(playnite_games, includeInstalledFlag=True)
-            playniteEntries = [entry for entry, _ in playniteEntriesWithStatus]
-            logger.info(f"Loaded {len(playniteEntries)} games from Playnite (onlyInstalled={config.playniteOnlyInstalled}).")
-        except Exception as e:
-            logger.warning(f"Error loading Playnite games: {e}")
-
-    # 3. Parse Local Shortcuts (.lnk, .url and Desktop)
-    linksList = preparelinksList(
-        config.foldersWithLinks, 
-        config.baseLinks,
-        includeDesktop=config.includeDesktop,
-        desktopPath=config.desktopPath
+    # 2. Unified scan of ALL active sources (Playnite, Local folders, Shortcuts, eXoDOS)
+    scanned_items = scanAllSources(
+        config=config,
+        includeUninstalled=(not getattr(config, 'playniteOnlyInstalled', True))
     )
-    
-    # 4. Aggregate ALL active sources: Local folders + eXoDOS (installed only) + Shortcuts + Playnite
-    content = list(set(
-        prepareContent(
-            config.gameFolders, 
-            config.gameCommonFolders, 
-            linksList,
-            config.removals,
-            config.endswith,
-            exodosLocation=config.EXODOSLocation,
-            playniteEntries=playniteEntries,
-            metadataFolder=config.EXODOSMetadataFolder,
-            onlyInstalled=config.EXODOSOnlyInstalled
-        )
-    ))
+    content = [entry for entry, _ in scanned_items]
+    logger.info(f"Unified source scan found {len(content)} games.")
 
     if not content:
         print("No games found! Please check your choose_random_game.ini configuration.")
         return
 
-    # 5. Write debug lists to disk if configured
+    # 3. Write debug lists to disk if configured
     if config.createFiles:
         writeListToFile(config.pathToSave + config.gamesFoundFileName, content)
         
-    # 6. Batch import games to database with accurate installation status
+    # 4. Batch import games to database with accurate installation status
     if config.importContentToDatabase:
-        if playniteEntriesWithStatus:
-            import_items = list(playniteEntriesWithStatus)
-            known_playnite = {entry for entry, _ in playniteEntriesWithStatus}
-            for c in content:
-                if c not in known_playnite:
-                    import_items.append((c, 1))
-            importContentToDatabase(import_items)
-        else:
-            importContentToDatabase(content)
+        importContentToDatabase(scanned_items)
 
     # 7. Initial random selection
     choosedGame = chooseGame(content, sampleSize=config.randomSampleSize)

@@ -562,37 +562,6 @@ class GamingDashboard(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        # Quick Live Themes / Filters Bar
-        themeRow = QHBoxLayout()
-        themeRow.setSpacing(6)
-        themeLbl = QLabel("🐺 FILTROS RÁPIDOS:")
-        themeLbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
-        themeLbl.setStyleSheet("color: #38bdf8; letter-spacing: 0.6px;")
-        themeRow.addWidget(themeLbl)
-
-        themes = [
-            ("✨ Todos", "all"),
-            ("🐺 Backlog (0x)", "backlog"),
-            ("🎮 Consoles", "emulators"),
-            ("🕹️ Retrô", "retro"),
-            ("🚀 PC / Lojas", "modern"),
-            ("⭐ Favoritos", "favorites")
-        ]
-        self.themeGroup = QButtonGroup(self)
-        for i, (t_label, t_mode) in enumerate(themes):
-            btn = QPushButton(t_label)
-            btn.setProperty("class", "FilterChip")
-            btn.setCheckable(True)
-            if i == 0:
-                btn.setChecked(True)
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda _, m=t_mode: self.onApplyLiveTheme(m))
-            self.themeGroup.addButton(btn)
-            themeRow.addWidget(btn)
-
-        themeRow.addStretch()
-        layout.addLayout(themeRow)
-
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(6)
 

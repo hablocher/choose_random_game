@@ -6,6 +6,7 @@ Supports SQLite, MySQL, and Microsoft SQL Server with parameterized queries.
 import os
 import logging
 import sqlite3 as sl
+from contextlib import closing
 
 logger = logging.getLogger(__name__)
 
@@ -690,6 +691,12 @@ def _build_games_where(searchQuery="", statusFilter="all", sourceFilter="all"):
             conditions.append("finished = 1")
         elif sf in ("favorite", "favorites", "favoritos", "favorito", "⭐ favoritos"):
             conditions.append("favorite = 1")
+        elif sf in ("playing", "jogando", "jogando agora"):
+            conditions.append("COALESCE(play_status, 'backlog') = 'playing'")
+        elif sf in ("paused", "pausado", "pausados"):
+            conditions.append("COALESCE(play_status, 'backlog') = 'paused'")
+        elif sf in ("dropped", "dropado", "dropados"):
+            conditions.append("COALESCE(play_status, 'backlog') = 'dropped'")
 
     src = (sourceFilter or "all").strip().lower()
     if src in ("playnite",):
@@ -706,9 +713,11 @@ def _build_games_where(searchQuery="", statusFilter="all", sourceFilter="all"):
         params.append("local")
 
     if searchQuery and searchQuery.strip():
-        conditions.append(f"(gameName LIKE {ph} OR COALESCE(display_name, '') LIKE {ph})")
+        conditions.append(
+            f"(gameName LIKE {ph} OR COALESCE(display_name, '') LIKE {ph} OR COALESCE(tags, '') LIKE {ph})"
+        )
         term = f"%{searchQuery.strip()}%"
-        params.extend([term, term])
+        params.extend([term, term, term])
 
     return (" WHERE " + " AND ".join(conditions)) if conditions else "", params, is_deleted_view
 
@@ -738,7 +747,9 @@ def countGamesList(searchQuery="", statusFilter="all", sourceFilter="all", filte
 def getGamesList(searchQuery="", statusFilter="all", limit=1000, offset=0, filterText=None, sourceFilter="all"):
     """
     Retrieves filtered games from database.
-    Returns tuples: (id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed, source, deleted_at, deleted_reason)
+    Returns tuples:
+      (id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed,
+       source, deleted_at, deleted_reason, user_rating, play_status, tags)
     """
     if filterText is not None:
         searchQuery = filterText
@@ -750,27 +761,37 @@ def getGamesList(searchQuery="", statusFilter="all", limit=1000, offset=0, filte
     )
     sql = f"""
         SELECT id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed,
-               COALESCE(source, 'local'), deleted_at, deleted_reason
+               COALESCE(source, 'local'), deleted_at, deleted_reason,
+               COALESCE(user_rating, 0), COALESCE(play_status, 'backlog'), COALESCE(tags, '')
         FROM {TABLE_NAME}
         {where_clause}
         {order_clause}
         LIMIT {int(limit)} OFFSET {int(offset)}
     """
 
-    conn = None
-    results = []
     try:
-        conn = opencon()
-        cursor = conn.cursor()
-        cursor.execute(sql, tuple(params))
-        results = cursor.fetchall()
-        cursor.close()
+        with closing(opencon()) as conn, closing(conn.cursor()) as cursor:
+            cursor.execute(sql, tuple(params))
+            return cursor.fetchall()
     except Exception as e:
         logger.error(f"Error querying games list: {e}")
-    finally:
-        if conn:
-            conn.close()
-    return results
+        return []
+
+
+def getGamesByPlayStatus(play_status: str) -> set[str]:
+    """Returns active gameNames matching the given play_status."""
+    ph = _get_placeholder()
+    try:
+        with closing(opencon()) as conn, closing(conn.cursor()) as cursor:
+            cursor.execute(
+                f"SELECT gameName FROM {TABLE_NAME} "
+                f"WHERE COALESCE(play_status, 'backlog') = {ph} AND COALESCE(is_deleted, 0) = 0",
+                (str(play_status).strip().lower(),)
+            )
+            return {r[0] for r in cursor.fetchall()}
+    except Exception as e:
+        logger.error(f"Error fetching games by play_status '{play_status}': {e}")
+        return set()
 
 
 def setGameUserMeta(choosedGame, user_rating=None, play_status=None, tags=None) -> bool:

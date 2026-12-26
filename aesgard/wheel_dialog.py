@@ -796,6 +796,11 @@ class WheelPanelWidget(QFrame):
             font-weight: bold;
             color: #38bdf8;
         """)
+        try:
+            from aesgard.web_overlay import update_overlay_game
+            update_overlay_game("Girando a roleta...", "ROLETA", "", status="🌀 SORTEANDO NA LIVE")
+        except Exception:
+            pass
         self.wheel.start_spin()
 
     def _on_spin_finished(self, winner: str):

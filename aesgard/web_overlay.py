@@ -49,13 +49,15 @@ _OVERLAY_STATE = {
 _SERVER_INSTANCE: Optional[HTTPServer] = None
 _SERVER_THREAD: Optional[threading.Thread] = None
 
-def update_overlay_game(title: str, platform: str = "Retro", hltb_text: str = "", cover_pixmap=None, platform_color: str = "#38bdf8", status: str = "🐺 PRESA SORTEADA"):
+def update_overlay_game(title: str, platform: str = "Retro", hltb_text: str = "", cover_pixmap=None, platform_color: str = "#38bdf8", status: str = "🐺 PRESA SORTEADA", steam_score: str = ""):
     """Updates the active game state for the OBS overlay."""
     _OVERLAY_STATE["title"] = title
     _OVERLAY_STATE["platform"] = platform
     _OVERLAY_STATE["platform_color"] = platform_color
     _OVERLAY_STATE["hltb"] = hltb_text
     _OVERLAY_STATE["status"] = status
+    if steam_score:
+        _OVERLAY_STATE["steam_score"] = steam_score
     
     if cover_pixmap is not None:
         try:

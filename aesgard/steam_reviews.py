@@ -5,6 +5,7 @@ Requires no API key and uses strict timeouts to keep the UI responsive.
 """
 import logging
 import sqlite3
+from contextlib import closing
 from typing import Dict, Optional
 import requests
 
@@ -26,22 +27,20 @@ def init_steam_meta_cache():
     if _CACHE_INITIALIZED:
         return
     try:
-        conn = sqlite3.connect(_get_db_path())
-        cur = conn.cursor()
-        cur.execute("""
-            CREATE TABLE IF NOT EXISTS SteamMetaCache (
-                clean_title TEXT PRIMARY KEY,
-                app_id INTEGER,
-                steam_name TEXT,
-                positive_pct INTEGER DEFAULT -1,
-                total_reviews INTEGER DEFAULT 0,
-                review_desc TEXT DEFAULT '',
-                release_year TEXT DEFAULT '',
-                fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP
-            );
-        """)
-        conn.commit()
-        conn.close()
+        with closing(sqlite3.connect(_get_db_path())) as conn, closing(conn.cursor()) as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS SteamMetaCache (
+                    clean_title TEXT PRIMARY KEY,
+                    app_id INTEGER,
+                    steam_name TEXT,
+                    positive_pct INTEGER DEFAULT -1,
+                    total_reviews INTEGER DEFAULT 0,
+                    review_desc TEXT DEFAULT '',
+                    release_year TEXT DEFAULT '',
+                    fetched_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+            """)
+            conn.commit()
         _CACHE_INITIALIZED = True
     except Exception as e:
         logger.debug(f"SteamMetaCache init error: {e}")
@@ -53,23 +52,21 @@ def preload_steam_meta_cache():
         return
     init_steam_meta_cache()
     try:
-        conn = sqlite3.connect(_get_db_path())
-        cur = conn.cursor()
-        cur.execute(
-            "SELECT clean_title, app_id, steam_name, positive_pct, total_reviews, review_desc, release_year "
-            "FROM SteamMetaCache"
-        )
-        for row in cur.fetchall():
-            if row[0]:
-                _STEAM_META_CACHE[row[0].lower()] = {
-                    "app_id": row[1],
-                    "steam_name": row[2] or "",
-                    "positive_pct": int(row[3]) if row[3] is not None else -1,
-                    "total_reviews": int(row[4] or 0),
-                    "review_desc": row[5] or "",
-                    "release_year": row[6] or "",
-                }
-        conn.close()
+        with closing(sqlite3.connect(_get_db_path())) as conn, closing(conn.cursor()) as cur:
+            cur.execute(
+                "SELECT clean_title, app_id, steam_name, positive_pct, total_reviews, review_desc, release_year "
+                "FROM SteamMetaCache"
+            )
+            for row in cur.fetchall():
+                if row[0]:
+                    _STEAM_META_CACHE[row[0].lower()] = {
+                        "app_id": row[1],
+                        "steam_name": row[2] or "",
+                        "positive_pct": int(row[3]) if row[3] is not None else -1,
+                        "total_reviews": int(row[4] or 0),
+                        "review_desc": row[5] or "",
+                        "release_year": row[6] or "",
+                    }
         _CACHE_LOADED = True
     except Exception as e:
         logger.debug(f"SteamMetaCache preload error: {e}")
@@ -148,18 +145,16 @@ def fetch_steam_review(raw_title: str, timeout: float = 3.5) -> Dict:
                         data["review_desc"] = qs.get("review_score_desc") or ""
 
         init_steam_meta_cache()
-        conn = sqlite3.connect(_get_db_path())
-        cur = conn.cursor()
-        cur.execute("""
-            INSERT OR REPLACE INTO SteamMetaCache
-            (clean_title, app_id, steam_name, positive_pct, total_reviews, review_desc, release_year, fetched_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-        """, (
-            key, data["app_id"], data["steam_name"], data["positive_pct"],
-            data["total_reviews"], data["review_desc"], data["release_year"]
-        ))
-        conn.commit()
-        conn.close()
+        with closing(sqlite3.connect(_get_db_path())) as conn, closing(conn.cursor()) as cur:
+            cur.execute("""
+                INSERT OR REPLACE INTO SteamMetaCache
+                (clean_title, app_id, steam_name, positive_pct, total_reviews, review_desc, release_year, fetched_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+            """, (
+                key, data["app_id"], data["steam_name"], data["positive_pct"],
+                data["total_reviews"], data["review_desc"], data["release_year"]
+            ))
+            conn.commit()
     except requests.exceptions.ConnectionError:
         _REMOTE_DISABLED = True
         logger.warning("Steam Store API indisponível; buscas de nota Steam desativadas nesta sessão.")

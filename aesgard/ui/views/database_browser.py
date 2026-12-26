@@ -100,6 +100,9 @@ class DatabaseBrowserWidget(QFrame):
             "Todos",
             "Instalados",
             "Backlog Acionável",
+            "Jogando Agora",
+            "Pausados",
+            "Dropados",
             "Não Instalados",
             "Não Jogados",
             "Zerados",
@@ -119,8 +122,10 @@ class DatabaseBrowserWidget(QFrame):
 
         # 2. Table Widget
         self.table = QTableWidget()
-        self.table.setColumnCount(7)
-        self.table.setHorizontalHeaderLabels(["Título do Jogo", "Fonte", "Plataforma", "Instalado", "Vezes", "Último Acesso", "Status / Remoção"])
+        self.table.setColumnCount(8)
+        self.table.setHorizontalHeaderLabels([
+            "Título do Jogo", "Fonte", "Plataforma", "Instalado", "Vezes", "Nota", "Último Acesso", "Status / Remoção"
+        ])
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setStyleSheet("""
@@ -132,19 +137,16 @@ class DatabaseBrowserWidget(QFrame):
         # Balanced column sizing
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
-        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
+        for col_idx in range(1, 8):
+            header.setSectionResizeMode(col_idx, QHeaderView.ResizeMode.Interactive)
 
-        self.table.setColumnWidth(1, 80)
-        self.table.setColumnWidth(2, 130)
-        self.table.setColumnWidth(3, 80)
-        self.table.setColumnWidth(4, 60)
-        self.table.setColumnWidth(5, 125)
-        self.table.setColumnWidth(6, 155)
+        self.table.setColumnWidth(1, 78)
+        self.table.setColumnWidth(2, 125)
+        self.table.setColumnWidth(3, 76)
+        self.table.setColumnWidth(4, 58)
+        self.table.setColumnWidth(5, 76)
+        self.table.setColumnWidth(6, 120)
+        self.table.setColumnWidth(7, 150)
         self.table.verticalHeader().setDefaultSectionSize(34)
 
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -355,6 +357,9 @@ class DatabaseBrowserWidget(QFrame):
             source = (r[7] if len(r) >= 8 and r[7] else "local").upper()
             deleted_at = r[8] if len(r) >= 9 else None
             deleted_reason = r[9] if len(r) >= 10 else None
+            user_rating = int(r[10] or 0) if len(r) >= 11 else 0
+            play_status = (r[11] if len(r) >= 12 and r[11] else "backlog")
+            tags = (r[12] if len(r) >= 13 and r[12] else "")
 
             display_title = formatDisplayName(game_name)
             platform = detectPlatform(game_name)
@@ -364,6 +369,7 @@ class DatabaseBrowserWidget(QFrame):
             titleItem.setData(Qt.ItemDataRole.UserRole + 1, installed)
             titleItem.setData(Qt.ItemDataRole.UserRole + 2, favorite)
             titleItem.setData(Qt.ItemDataRole.UserRole + 3, finished)
+            titleItem.setData(Qt.ItemDataRole.UserRole + 4, tags)
 
             sourceItem = QTableWidgetItem(source)
             sourceItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -380,6 +386,10 @@ class DatabaseBrowserWidget(QFrame):
             timesItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
             timesItem.setForeground(QColor("#fbbf24" if times_played > 0 else "#94a3b8"))
 
+            ratingItem = QTableWidgetItem("★" * user_rating if user_rating > 0 else "—")
+            ratingItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            ratingItem.setForeground(QColor("#fbbf24" if user_rating > 0 else "#475569"))
+
             lastItem = QTableWidgetItem(str(last_played).split(".")[0])
             lastItem.setForeground(QColor("#94a3b8"))
 
@@ -390,17 +400,19 @@ class DatabaseBrowserWidget(QFrame):
                 statusItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 statusItem.setForeground(QColor("#f87171"))
             else:
-                statusItem = QTableWidgetItem("✔ Zerado" if finished else "Em aberto")
+                status_text = "✔ Zerado" if finished else play_status.capitalize()
+                statusItem = QTableWidgetItem(status_text)
                 statusItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                statusItem.setForeground(QColor("#10b981" if finished else "#64748b"))
+                statusItem.setForeground(QColor("#10b981" if finished else "#38bdf8" if play_status == "playing" else "#64748b"))
 
             self.table.setItem(row_idx, 0, titleItem)
             self.table.setItem(row_idx, 1, sourceItem)
             self.table.setItem(row_idx, 2, platItem)
             self.table.setItem(row_idx, 3, installedItem)
             self.table.setItem(row_idx, 4, timesItem)
-            self.table.setItem(row_idx, 5, lastItem)
-            self.table.setItem(row_idx, 6, statusItem)
+            self.table.setItem(row_idx, 5, ratingItem)
+            self.table.setItem(row_idx, 6, lastItem)
+            self.table.setItem(row_idx, 7, statusItem)
 
     def onLoadMore(self):
         self._currentLimit += self._pageSize
@@ -432,8 +444,12 @@ class DatabaseBrowserWidget(QFrame):
                     is_installed = (info[6] == 1) if (info and len(info) >= 7) else 1
                 self.btnPlaySelected.setText("▶ Jogar Selecionado" if is_installed else "📥 Instalar Selecionado")
 
+                tags = item.data(Qt.ItemDataRole.UserRole + 4) or ""
+                tag_suffix = f" • 🏷️ {tags}" if tags else ""
                 self.lblPreviewTitle.setText(formatDisplayName(target))
-                self.lblPreviewMeta.setText(f"{detectPlatform(target)} • {'✔ Instalado' if is_installed else '⏳ Não instalado'}")
+                self.lblPreviewMeta.setText(
+                    f"{detectPlatform(target)} • {'✔ Instalado' if is_installed else '⏳ Não instalado'}{tag_suffix}"
+                )
                 self._previewSeq += 1
                 seq = self._previewSeq
 
