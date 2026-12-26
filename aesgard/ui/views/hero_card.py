@@ -57,82 +57,107 @@ class HeroCardWidget(QFrame):
     def _build_ui(self):
         self.setObjectName("HeroCard")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setSpacing(12)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
 
-        # Section Header
+        # 1. Section Header & Badges
         heroHeader = QHBoxLayout()
         headerText = QLabel("🐺 PRESA SORTEADA")
-        headerText.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
-        headerText.setStyleSheet("color: #38bdf8; letter-spacing: 1px;")
+        headerText.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        headerText.setStyleSheet("color: #38bdf8; letter-spacing: 0.8px;")
+
+        self.hltbBadge = QLabel("⏱️ HLTB: --")
+        self.hltbBadge.setObjectName("HltbBadge")
+        self.hltbBadge.setStyleSheet(
+            "background-color: #0284c7; color: #ffffff; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
+        )
+
+        heroHeader.addWidget(headerText)
+        heroHeader.addStretch()
+        heroHeader.addWidget(self.hltbBadge)
+        layout.addLayout(heroHeader)
+
+        # Badge Sub-Row (Install status + Platform)
+        badgeRow = QHBoxLayout()
+        badgeRow.setSpacing(6)
 
         self.installBadge = QLabel("✔ INSTALADO")
         self.installBadge.setObjectName("InstallBadge")
         self.installBadge.setStyleSheet(
-            "background-color: #059669; color: #ffffff; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: bold;"
+            "background-color: #059669; color: #ffffff; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
         )
 
         self.platformBadge = QLabel("LOCAL")
         self.platformBadge.setObjectName("PlatformBadge")
 
-        self.hltbBadge = QLabel("⏱️ HLTB: --")
-        self.hltbBadge.setObjectName("HltbBadge")
-        self.hltbBadge.setStyleSheet(
-            "background-color: #0284c7; color: #ffffff; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: bold;"
-        )
+        badgeRow.addStretch()
+        badgeRow.addWidget(self.installBadge)
+        badgeRow.addWidget(self.platformBadge)
+        badgeRow.addStretch()
+        layout.addLayout(badgeRow)
 
-        heroHeader.addWidget(headerText)
-        heroHeader.addStretch()
-        heroHeader.addWidget(self.installBadge)
-        heroHeader.addWidget(self.platformBadge)
-        heroHeader.addWidget(self.hltbBadge)
-        layout.addLayout(heroHeader)
-
-        # Cover Image Box
+        # 2. Cover Image Box
         imgFrame = QFrame()
-        imgFrame.setStyleSheet("background-color: #0d0f14; border: 1px solid #242b3b; border-radius: 10px;")
+        imgFrame.setObjectName("CoverFrame")
         imgLayout = QVBoxLayout(imgFrame)
-        imgLayout.setContentsMargins(6, 6, 6, 6)
+        imgLayout.setContentsMargins(4, 4, 4, 4)
 
         self.imageLabel = QLabel()
         self.imageLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         cfg = getattr(self.dashboard, 'config', None)
-        cover_w = getattr(cfg, 'uiCoverWidth', 160) if cfg else 160
-        cover_h = getattr(cfg, 'uiCoverHeight', 160) if cfg else 160
+        cover_w = getattr(cfg, 'uiCoverWidth', 150) if cfg else 150
+        cover_h = getattr(cfg, 'uiCoverHeight', 150) if cfg else 150
         self.imageLabel.setFixedSize(cover_w, cover_h)
         imgLayout.addWidget(self.imageLabel, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(imgFrame, 0, Qt.AlignmentFlag.AlignCenter)
 
-        # Game Title
+        # 3. Game Title & Meta Stats
         self.gameTitleLabel = QLabel("Nome do Jogo")
         self.gameTitleLabel.setObjectName("GameTitle")
         self.gameTitleLabel.setWordWrap(True)
         self.gameTitleLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.gameTitleLabel)
 
-        # Game Stats Row
         self.gameStatsLabel = QLabel("Vezes jogado: 0 • Status: Em aberto")
+        self.gameStatsLabel.setObjectName("GameMetaStats")
         self.gameStatsLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.gameStatsLabel.setStyleSheet("color: #8c96a8; font-size: 12px;")
         layout.addWidget(self.gameStatsLabel)
 
-        layout.addSpacing(4)
+        # 4. Quick Actions (Favorite & Finished - 2 generous buttons)
+        quickBar = QHBoxLayout()
+        quickBar.setSpacing(8)
 
-        # Challenge Banner (dismissible)
+        self.btnFavorite = QPushButton("⭐ Favoritar")
+        self.btnFavorite.setObjectName("BtnSecondary")
+        self.btnFavorite.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnFavorite.setToolTip("Marcar ou desmarcar como jogo favorito da biblioteca")
+        self.btnFavorite.clicked.connect(self.onToggleFavorite)
+
+        self.btnFinish = QPushButton("✔ Zerado")
+        self.btnFinish.setObjectName("BtnSecondary")
+        self.btnFinish.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnFinish.setToolTip("Marcar ou desmarcar como zerado/concluído")
+        self.btnFinish.clicked.connect(self.onToggleFinished)
+
+        quickBar.addWidget(self.btnFavorite, 1)
+        quickBar.addWidget(self.btnFinish, 1)
+        layout.addLayout(quickBar)
+
+        # 5. Challenge Banner (dismissible)
         self.challengeBanner = QFrame()
         self.challengeBanner.setStyleSheet("""
             QFrame {
                 background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #450a0a, stop:1 #1e1b4b);
-                border: 2px solid #ef4444;
+                border: 1px solid #ef4444;
                 border-radius: 8px;
-                padding: 6px 10px;
+                padding: 4px 8px;
             }
         """)
         ch_l = QHBoxLayout(self.challengeBanner)
         ch_l.setContentsMargins(6, 4, 6, 4)
-        ch_l.setSpacing(8)
+        ch_l.setSpacing(6)
         self.challengeIconLbl = QLabel("💀")
-        self.challengeIconLbl.setFont(QFont("Segoe UI", 16))
+        self.challengeIconLbl.setFont(QFont("Segoe UI", 14))
         ch_l.addWidget(self.challengeIconLbl)
         self.challengeTitleLbl = QLabel("Desafio da Live Ativo")
         self.challengeTitleLbl.setStyleSheet("color: #fca5a5; font-size: 11px;")
@@ -140,47 +165,75 @@ class HeroCardWidget(QFrame):
         ch_l.addWidget(self.challengeTitleLbl, 1)
 
         btnDismissCh = QPushButton("✕")
-        btnDismissCh.setFixedSize(22, 22)
+        btnDismissCh.setFixedSize(20, 20)
         btnDismissCh.setStyleSheet("QPushButton { background: transparent; color: #f87171; font-weight: bold; border: none; } QPushButton:hover { color: #ffffff; }")
         btnDismissCh.clicked.connect(lambda: (clear_challenge(), self.challengeBanner.hide()))
         ch_l.addWidget(btnDismissCh)
         self.challengeBanner.hide()
         layout.addWidget(self.challengeBanner)
 
-        # Big Play Button - Caçar
+        # 6. Primary Action: Play / Caçar
         self.btnPlay = QPushButton("▶  CAÇAR AGORA (JOGAR)")
         self.btnPlay.setObjectName("BtnPlay")
         self.btnPlay.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnPlay.clicked.connect(self.onPlayHero)
         layout.addWidget(self.btnPlay)
 
-        # Reroll Button - Nova Presa
-        self.btnReroll = QPushButton("🎲  SORTEAR NOVA PRESA (REROLL)")
+        # 7. Sorteador (Reroll) & Filter Row
+        rerollRow = QHBoxLayout()
+        rerollRow.setSpacing(6)
+
+        self.btnReroll = QPushButton("🎲 Sortear Novo")
         self.btnReroll.setObjectName("BtnReroll")
         self.btnReroll.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnReroll.clicked.connect(self.onRerollHero)
-        layout.addWidget(self.btnReroll)
+        rerollRow.addWidget(self.btnReroll, 1)
 
-        # Intel & Streamer Actions (Row 1)
+        self.comboRerollFilter = QComboBox()
+        self.comboRerollFilter.addItems([
+            "Todas as Fontes",
+            "Apenas Instalados",
+            "Apenas Não Instalados",
+            "Apenas Favoritos (⭐)",
+            "Apenas Consoles / Emuladores",
+            "Apenas Playnite",
+            "Apenas eXoDOS Retrô",
+            "Apenas Atalhos / Desktop",
+            "Apenas Pastas Locais",
+            "⏱️ Jogos Curtos (< 5h)",
+            "⏱️ Jogos Médios (5-15h)",
+            "⏱️ Jogos Longos (> 25h)",
+            "🧘 Vibe: Zen",
+            "⚡ Vibe: Adrenalina",
+            "👻 Vibe: Terror",
+            "📜 Vibe: História",
+            "🕹️ Vibe: Retrô",
+            "🧠 Vibe: Estratégia"
+        ])
+        self.comboRerollFilter.currentIndexChanged.connect(self.onRerollHero)
+        rerollRow.addWidget(self.comboRerollFilter, 1)
+        layout.addLayout(rerollRow)
+
+        # 8. Curadoria & Guias (Row 1)
         intelRow = QHBoxLayout()
-        intelRow.setSpacing(8)
+        intelRow.setSpacing(6)
 
         self.btnHeroIntel = QPushButton("ℹ️ Guia & Dicas")
-        self.btnHeroIntel.setObjectName("BtnSecondary")
+        self.btnHeroIntel.setProperty("class", "ActionHubBtn")
         self.btnHeroIntel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnHeroIntel.setToolTip("Abre central com sinopse, estimativas do HowLongToBeat e detonados")
         self.btnHeroIntel.clicked.connect(self.onOpenHeroIntel)
 
         self.btnCuratorPitch = QPushButton("💡 Por que Jogar?")
-        self.btnCuratorPitch.setObjectName("BtnSecondary")
+        self.btnCuratorPitch.setProperty("class", "ActionHubBtn")
         self.btnCuratorPitch.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnCuratorPitch.setToolTip("Exibe a resenha rápida de curadoria e dicas para manter o chat engajado")
+        self.btnCuratorPitch.setToolTip("Resenha rápida de curadoria e dicas para engajamento em live")
         self.btnCuratorPitch.clicked.connect(self.onOpenCuratorPitch)
 
-        self.btnRecordHeroLive = QPushButton("🔴 Gravar na Live")
-        self.btnRecordHeroLive.setObjectName("BtnSecondary")
+        self.btnRecordHeroLive = QPushButton("🔴 Gravar Live")
+        self.btnRecordHeroLive.setProperty("class", "ActionHubBtn")
         self.btnRecordHeroLive.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnRecordHeroLive.setToolTip("Registra este jogo no histórico de transmissões ao vivo do seu canal")
+        self.btnRecordHeroLive.setToolTip("Registra este jogo no histórico de transmissões")
         self.btnRecordHeroLive.clicked.connect(self.onRecordCurrentHeroLive)
 
         intelRow.addWidget(self.btnHeroIntel)
@@ -188,118 +241,76 @@ class HeroCardWidget(QFrame):
         intelRow.addWidget(self.btnRecordHeroLive)
         layout.addLayout(intelRow)
 
-        # Streamer Suite Actions (Row 2: Roda da Fortuna, Modo Misterioso, Card da Live)
-        suiteRow = QHBoxLayout()
-        suiteRow.setSpacing(6)
+        # 9. Live Tools (Row 2)
+        liveRow = QHBoxLayout()
+        liveRow.setSpacing(6)
 
-        self.btnWheelOfFortune = QPushButton("🎡 Roda da Fortuna")
-        self.btnWheelOfFortune.setObjectName("BtnSecondary")
+        self.btnWheelOfFortune = QPushButton("🎡 Roleta")
+        self.btnWheelOfFortune.setProperty("class", "ActionHubBtn")
         self.btnWheelOfFortune.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnWheelOfFortune.setToolTip("Gira a Roda da Fortuna com física e suspense para escolher o jogo")
+        self.btnWheelOfFortune.setToolTip("Gira a Roda da Fortuna para escolher o jogo")
         self.btnWheelOfFortune.clicked.connect(self.onOpenWheelOfFortune)
-        suiteRow.addWidget(self.btnWheelOfFortune)
+        liveRow.addWidget(self.btnWheelOfFortune)
+
+        self.btnSocialCard = QPushButton("📸 Card Social")
+        self.btnSocialCard.setProperty("class", "ActionHubBtn")
+        self.btnSocialCard.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnSocialCard.setToolTip("Gera imagem promocional para redes e live")
+        self.btnSocialCard.clicked.connect(self.onGenerateSocialCard)
+        liveRow.addWidget(self.btnSocialCard)
+
+        self.btnLiveBingo = QPushButton("🎯 Bingo Live")
+        self.btnLiveBingo.setProperty("class", "ActionHubBtn")
+        self.btnLiveBingo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnLiveBingo.setToolTip("Cartela interativa de Bingo da Live")
+        self.btnLiveBingo.clicked.connect(self.onOpenLiveBingo)
+        liveRow.addWidget(self.btnLiveBingo)
+
+        layout.addLayout(liveRow)
+
+        # 10. Extras & Streaming Tools (Row 3)
+        extraRow = QHBoxLayout()
+        extraRow.setSpacing(6)
+
+        self.btnLiveChallenge = QPushButton("💀 Desafio")
+        self.btnLiveChallenge.setProperty("class", "ActionHubBtn")
+        self.btnLiveChallenge.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnLiveChallenge.setToolTip("Sorteia um desafio ou penalidade ao vivo")
+        self.btnLiveChallenge.clicked.connect(self.onRollLiveChallenge)
+        extraRow.addWidget(self.btnLiveChallenge)
 
         self.btnMysteryMode = QPushButton("🕵️ Misterioso")
-        self.btnMysteryMode.setObjectName("BtnSecondary")
+        self.btnMysteryMode.setProperty("class", "ActionHubBtn")
         self.btnMysteryMode.setCheckable(True)
         self.btnMysteryMode.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnMysteryMode.setToolTip("Modo Jogo Misterioso: oculta a capa e título até você ou o chat revelarem")
+        self.btnMysteryMode.setToolTip("Modo Suspense: oculta a capa e título até revelar")
         self.btnMysteryMode.clicked.connect(self.onToggleMysteryMode)
-        suiteRow.addWidget(self.btnMysteryMode)
+        extraRow.addWidget(self.btnMysteryMode)
 
-        self.btnSocialCard = QPushButton("📸 Card da Live")
-        self.btnSocialCard.setObjectName("BtnSecondary")
-        self.btnSocialCard.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnSocialCard.setToolTip("Gera imagem 1200x630 promocional para Comunidade do YouTube, Discord e Twitter")
-        self.btnSocialCard.clicked.connect(self.onGenerateSocialCard)
-        suiteRow.addWidget(self.btnSocialCard)
-
-        layout.addLayout(suiteRow)
-
-        # Live Tools Row (Row 3: Desafio, Bingo, Backup, Bot Twitch)
-        toolsRow = QHBoxLayout()
-        toolsRow.setSpacing(6)
-
-        self.btnLiveChallenge = QPushButton("💀 Desafio Live")
-        self.btnLiveChallenge.setObjectName("BtnSecondary")
-        self.btnLiveChallenge.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnLiveChallenge.setToolTip("Sorteia um desafio ou penalidade cômica para o streamer cumprir ao vivo")
-        self.btnLiveChallenge.clicked.connect(self.onRollLiveChallenge)
-        toolsRow.addWidget(self.btnLiveChallenge)
-
-        self.btnLiveBingo = QPushButton("🎯 Bingo")
-        self.btnLiveBingo.setObjectName("BtnSecondary")
-        self.btnLiveBingo.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnLiveBingo.setToolTip("Abre a cartela interativa de Bingo da Live (também visível no OBS em /bingo)")
-        self.btnLiveBingo.clicked.connect(self.onOpenLiveBingo)
-        toolsRow.addWidget(self.btnLiveBingo)
-
-        self.btnBackupSave = QPushButton("💾 Backup Save")
-        self.btnBackupSave.setObjectName("BtnSecondary")
+        self.btnBackupSave = QPushButton("💾 Backup")
+        self.btnBackupSave.setProperty("class", "ActionHubBtn")
         self.btnBackupSave.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnBackupSave.setToolTip("Cria um backup compactado .zip instantâneo dos saves deste jogo")
+        self.btnBackupSave.setToolTip("Criar backup compactado .zip instantâneo dos saves")
         self.btnBackupSave.clicked.connect(self.onBackupCurrentSave)
-        toolsRow.addWidget(self.btnBackupSave)
+        extraRow.addWidget(self.btnBackupSave)
 
-        self.btnChatBot = QPushButton("💬 Bot Twitch")
-        self.btnChatBot.setObjectName("BtnSecondary")
+        layout.addLayout(extraRow)
+
+        # 11. Twitch Chat Bot
+        self.btnChatBot = QPushButton("💬 Conectar Bot Twitch")
+        self.btnChatBot.setProperty("class", "ActionHubBtn")
         self.btnChatBot.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnChatBot.setToolTip("Conecta ao chat da Twitch para receber votos !voto 1/2/3 automaticamente")
+        self.btnChatBot.setToolTip("Conecta ao chat da Twitch para votação em tempo real")
         self.btnChatBot.clicked.connect(self.onToggleChatBot)
-        toolsRow.addWidget(self.btnChatBot)
-
-        layout.addLayout(toolsRow)
-
-        # Filter Category for Reroll
-        filterRow = QHBoxLayout()
-        filterLbl = QLabel("Filtrar sorteio:")
-        filterLbl.setStyleSheet("color: #8c96a8; font-size: 11px;")
-
-        self.comboRerollFilter = QComboBox()
-        self.comboRerollFilter.addItems([
-            "Todas as Fontes",
-            "Apenas Instalados (Prontos p/ Jogar)",
-            "Apenas Não Instalados (p/ Baixar)",
-            "Apenas Favoritos (⭐)",
-            "Apenas Emuladores / Consoles (Playnite)",
-            "Apenas Playnite (Lojas & Emuladores)",
-            "Apenas eXoDOS (Instalados)",
-            "Apenas Atalhos / Desktop",
-            "Apenas Pastas Locais",
-            "⏱️ Jogos Curtos (< 5h HLTB)",
-            "⏱️ Jogos Médios (5-15h HLTB)",
-            "⏱️ Jogos Longos (> 25h HLTB)",
-            "🧘 Vibe: Zen & Relaxar",
-            "⚡ Vibe: Pura Adrenalina",
-            "👻 Vibe: Terror & Suspense",
-            "📜 Vibe: História & Imersão",
-            "🕹️ Vibe: Nostalgia Retrô",
-            "🧠 Vibe: Estratégia & Raciocínio"
-        ])
-        self.comboRerollFilter.currentIndexChanged.connect(self.onRerollHero)
-        filterRow.addWidget(filterLbl)
-        filterRow.addWidget(self.comboRerollFilter, 1)
-        layout.addLayout(filterRow)
+        layout.addWidget(self.btnChatBot)
 
         layout.addStretch()
 
-        # Action Buttons (Favorite / Finish)
-        actionsRow = QHBoxLayout()
-        self.btnFavorite = QPushButton("⭐ Favoritar")
-        self.btnFavorite.setObjectName("BtnSecondary")
-        self.btnFavorite.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnFavorite.clicked.connect(self.onToggleFavorite)
-
-        self.btnFinish = QPushButton("✔ Marcar Zerado")
-        self.btnFinish.setObjectName("BtnSecondary")
-        self.btnFinish.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnFinish.clicked.connect(self.onToggleFinished)
-
-        actionsRow.addWidget(self.btnFavorite)
-        actionsRow.addWidget(self.btnFinish)
-        layout.addLayout(actionsRow)
-
     def updateHeroDisplay(self, gameEntry):
+        if not gameEntry:
+            return
+        if isinstance(gameEntry, (tuple, list)):
+            gameEntry = gameEntry[0] if len(gameEntry) > 0 else ""
         if not gameEntry:
             return
         self.dashboard.currentChoice = gameEntry
@@ -415,48 +426,58 @@ class HeroCardWidget(QFrame):
         inst_text = " • ✔ Instalado" if is_installed else " • ⏳ Não Instalado"
         self.gameStatsLabel.setText(f"Vezes jogado: {times_played}x • Status: {status_text}{fav_text}{inst_text}")
 
-        self.btnFavorite.setText("⭐ Desfavoritar" if fav else "⭐ Favoritar")
-        self.btnFinish.setText("✔ Desmarcar Zerado" if finished else "✔ Marcar Zerado")
+        if fav:
+            self.btnFavorite.setText("⭐ Favorito")
+            self.btnFavorite.setStyleSheet("background-color: #451a03; color: #fbbf24; border: 1px solid #f59e0b; font-weight: bold;")
+        else:
+            self.btnFavorite.setText("⭐ Favoritar")
+            self.btnFavorite.setStyleSheet("")
+
+        if finished:
+            self.btnFinish.setText("✔ Zerado")
+            self.btnFinish.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #10b981; font-weight: bold;")
+        else:
+            self.btnFinish.setText("✔ Zerar")
+            self.btnFinish.setStyleSheet("")
 
         if is_installed:
             self.installBadge.setText("✔ INSTALADO")
             self.installBadge.setStyleSheet(
-                "background-color: #00b894; color: #ffffff; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: bold;"
+                "background-color: #059669; color: #ffffff; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
             )
             self.btnPlay.setText("▶  CAÇAR AGORA (JOGAR)")
             self.btnPlay.setStyleSheet("""
                 QPushButton#BtnPlay {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00b894, stop:1 #00cec9);
-                    color: #0d0f14;
-                    font-size: 14px;
-                    font-weight: bold;
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:0.5 #0ea5e9, stop:1 #0284c7);
+                    color: #ffffff;
+                    font-size: 13px;
+                    font-weight: 800;
                     border: none;
                     border-radius: 8px;
-                    padding: 12px;
+                    padding: 10px;
                 }
                 QPushButton#BtnPlay:hover {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #55efc4, stop:1 #81ecec);
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10b981, stop:0.5 #38bdf8, stop:1 #0284c7);
                 }
             """)
         else:
             self.installBadge.setText("⏳ NÃO INSTALADO")
             self.installBadge.setStyleSheet(
-                "background-color: #6c5ce7; color: #ffffff; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: bold;"
+                "background-color: #6366f1; color: #ffffff; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
             )
             self.btnPlay.setText("📥  INSTALAR JOGO")
             self.btnPlay.setStyleSheet("""
                 QPushButton#BtnPlay {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #6c5ce7, stop:1 #a29bfe);
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f46e5, stop:0.5 #6366f1, stop:1 #818cf8);
                     color: #ffffff;
-                    font-size: 14px;
-                    font-weight: bold;
+                    font-size: 13px;
+                    font-weight: 800;
                     border: none;
                     border-radius: 8px;
-                    padding: 12px;
+                    padding: 10px;
                 }
                 QPushButton#BtnPlay:hover {
-                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #a29bfe, stop:1 #dfe6e9);
-                    color: #0d0f14;
+                    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #6366f1, stop:1 #a5b4fc);
                 }
             """)
 
@@ -515,6 +536,8 @@ class HeroCardWidget(QFrame):
     def onRerollHero(self):
         filter_mode = self.comboRerollFilter.currentText()
         content = getattr(self.dashboard, 'content', [])
+        # Ensure content elements are clean strings
+        content = [g[0] if isinstance(g, (tuple, list)) else g for g in content]
         filtered_content = content
 
         if "Apenas Instalados" in filter_mode:
@@ -549,6 +572,8 @@ class HeroCardWidget(QFrame):
             cfg = getattr(self.dashboard, 'config', None)
             s_size = getattr(cfg, 'randomSampleSize', 25) if cfg else 25
             new_choice = chooseGame(filtered_content, sampleSize=s_size)
+            if isinstance(new_choice, (tuple, list)):
+                new_choice = new_choice[0] if len(new_choice) > 0 else ""
             self.updateHeroDisplay(new_choice)
 
         chk_roulette = getattr(self.dashboard, 'chkRoulette', None)
@@ -583,6 +608,8 @@ class HeroCardWidget(QFrame):
         content = getattr(self.dashboard, 'content', [])
         if content:
             cand = random.choice(content)
+            if isinstance(cand, (tuple, list)):
+                cand = cand[0] if len(cand) > 0 else ""
             self.gameTitleLabel.setText(f"🎲 {formatDisplayName(cand)}...")
             self.platformBadge.setText("SORTEANDO...")
             self.platformBadge.setStyleSheet("background-color: #6c5ce7; color: #ffffff; border-radius: 6px; padding: 3px 8px; font-weight: bold;")

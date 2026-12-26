@@ -511,6 +511,10 @@ def executeGame(choosedGame, steamOwnedGames=None):
     Executes the chosen game using the appropriate strategy.
     Updates the database with play count and last played date.
     """
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
+    if not choosedGame:
+        return False
     try:
         insertGameInfo(choosedGame)
 
@@ -564,18 +568,24 @@ def executeGame(choosedGame, steamOwnedGames=None):
 def installGame(choosedGame):
     """
     Triggers installation or download for an uninstalled game based on source:
-    - Playnite: via playnite://playnite/install/<id>
+    - Playnite: via playnite://playnite/start/<id> (triggers native store/launcher install workflow)
     - Steam: via steam://install/<app_id>
     - eXoDOS: executes install.bat or setup
     - Local / Shortcut: opens target folder in Explorer
     """
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
+    if not choosedGame:
+        return False
     try:
         # 1. Playnite Game
         if choosedGame.startswith(PLAYNITE_PREFIX):
             parts = choosedGame.split(":")
             game_id = parts[-1]
             from aesgard.playnite import installPlayniteGame
-            return installPlayniteGame(game_id)
+            playnitePath = getattr(__CONFIG__, 'playnitePath', '')
+            uriPrefix = getattr(__CONFIG__, 'playniteUriPrefix', 'playnite://playnite/start/')
+            return installPlayniteGame(game_id, playnitePath=playnitePath, uriPrefix=uriPrefix)
 
         # 2. Direct Steam AppID
         if choosedGame.startswith("steam:"):
@@ -754,8 +764,9 @@ def chooseGame(content, sampleSize=None):
     if not content:
         return ""
 
+    clean_content = [g[0] if isinstance(g, (tuple, list)) else g for g in content]
     sampleSize = sampleSize or getattr(__CONFIG__, 'randomSampleSize', 25)
-    sampled = random.sample(content, min(sampleSize, len(content)))
+    sampled = random.sample(clean_content, min(sampleSize, len(clean_content)))
     best_candidate = None
     min_played = 999999
 
@@ -779,7 +790,7 @@ def chooseGame(content, sampleSize=None):
             min_played = times_played
             best_candidate = game
 
-    return best_candidate or random.choice(content)
+    return best_candidate or random.choice(clean_content)
 
 def isGameInstalledOnSystem(gameName, config, playniteInstalledIds=None):
     """

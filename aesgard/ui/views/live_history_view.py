@@ -130,6 +130,7 @@ class LiveHistoryView(QWidget):
         self.liveTable.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
         self.liveTable.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.liveTable.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.liveTable.verticalHeader().setVisible(False)
         layout.addWidget(self.liveTable, 1)
 
         # Delete Action

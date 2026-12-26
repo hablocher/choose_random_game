@@ -50,8 +50,8 @@ class GamingDashboard(QMainWindow):
     def __init__(self, content, initialChoice, steamOwnedGames, config):
         super().__init__()
         self.config = config
-        self.content = content
-        self.currentChoice = initialChoice
+        self.content = [g[0] if isinstance(g, (tuple, list)) else g for g in (content or [])]
+        self.currentChoice = initialChoice[0] if isinstance(initialChoice, (tuple, list)) else initialChoice
         self.steamOwnedGames = steamOwnedGames
         self.currentGotd = None
         self.currentGoty = None
@@ -91,13 +91,13 @@ class GamingDashboard(QMainWindow):
         self.centralContainer.setBackground(self._bgPixmap, self.bgOpacity)
 
         self.mainLayout = QVBoxLayout(self.centralContainer)
-        self.mainLayout.setContentsMargins(20, 20, 20, 20)
-        self.mainLayout.setSpacing(14)
+        self.mainLayout.setContentsMargins(16, 12, 16, 12)
+        self.mainLayout.setSpacing(10)
 
-        # 1. Header Section (Title, channel links, tools, and Stat Cards)
+        # 1. Header Section (Brand, KPI Ribbon, and Quick Tools)
         self.buildHeaderSection()
 
-        # 2. Navigation Bar (Tabs)
+        # 2. Navigation Bar (Segmented Control Tabs)
         self.buildNavBar()
 
         # 2.5 Active Gameplay Session Bar
@@ -144,192 +144,200 @@ class GamingDashboard(QMainWindow):
         self.move(x, y)
 
     # -------------------------------------------------------------
-    # 1. Header & Stats Section
+    # 1. Header & KPI Section
     # -------------------------------------------------------------
     def buildHeaderSection(self):
         headerLayout = QHBoxLayout()
-        headerLayout.setSpacing(10)
+        headerLayout.setSpacing(12)
 
-        # App Title & Subtitle - Canino Gaming (Homenagem a Jack London)
-        titleBox = QVBoxLayout()
-        titleBox.setSpacing(1)
+        # 1. Brand Lockup
+        brandFrame = QFrame()
+        brandFrame.setObjectName("BrandFrame")
+        brandLayout = QVBoxLayout(brandFrame)
+        brandLayout.setContentsMargins(0, 0, 0, 0)
+        brandLayout.setSpacing(1)
+
         titleLabel = QLabel("🐺 CANINO GAMING")
-        titleLabel.setFont(QFont("Segoe UI", 14, QFont.Weight.Bold))
-        titleLabel.setStyleSheet("color: #f0f6fc; letter-spacing: 0.8px;")
+        titleLabel.setFont(QFont("Segoe UI", 13, QFont.Weight.Bold))
+        titleLabel.setStyleSheet("color: #ffffff; letter-spacing: 0.8px;")
 
-        subtitleLabel = QLabel("Caninos Brancos • A Selva do Backlog Gamer & Sorteador Selvagem")
+        subtitleLabel = QLabel("Backlog Selvagem & Live Assistant")
         subtitleLabel.setFont(QFont("Segoe UI", 8))
         subtitleLabel.setStyleSheet("color: #7dd3fc;")
 
-        titleBox.addWidget(titleLabel)
-        titleBox.addWidget(subtitleLabel)
-        headerLayout.addLayout(titleBox)
-
-        # Web Overlay for OBS Studio
-        self.btnWebOverlay = QPushButton("📡 Overlay")
-        self.btnWebOverlay.setObjectName("BtnSecondary")
-        self.btnWebOverlay.setToolTip("Abre o Overlay HTML5 para OBS Studio no navegador (http://localhost:8089/overlay)")
-        self.btnWebOverlay.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnWebOverlay.clicked.connect(self.onOpenWebOverlay)
-        headerLayout.addWidget(self.btnWebOverlay)
-
-        # Analytics Button
-        self.btnAnalytics = QPushButton("📊 Métricas")
-        self.btnAnalytics.setObjectName("BtnSecondary")
-        self.btnAnalytics.setToolTip("Abre o painel visual com gráficos de plataformas, taxas de conclusão e horas de backlog")
-        self.btnAnalytics.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnAnalytics.clicked.connect(self.onOpenAnalytics)
-        headerLayout.addWidget(self.btnAnalytics)
-
-        # Trophies Button
-        self.btnAchievements = QPushButton("🏆 Troféus")
-        self.btnAchievements.setObjectName("BtnSecondary")
-        self.btnAchievements.setToolTip("Galeria com as 12 conquistas e troféus do backlog")
-        self.btnAchievements.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnAchievements.clicked.connect(self.onOpenAchievements)
-        headerLayout.addWidget(self.btnAchievements)
-
-        # Sound Quick Toggle Button
-        self.btnSound = QPushButton("🔊")
-        self.btnSound.setFixedWidth(36)
-        self.btnSound.setObjectName("BtnSecondary")
-        self.btnSound.setToolTip("Silenciar/Ativar efeitos sonoros rapidamente")
-        self.btnSound.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnSound.clicked.connect(self.onToggleSound)
-        headerLayout.addWidget(self.btnSound)
-
-        # Central Configuration Button
-        self.btnConfig = QPushButton("⚙️ Config")
-        self.btnConfig.setObjectName("BtnConfig")
-        self.btnConfig.setToolTip("Abrir painel completo de configurações (Tema, Fundo, Sons, Streamer, Fontes e Banco)")
-        self.btnConfig.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnConfig.clicked.connect(self.onOpenConfigDialog)
-        headerLayout.addWidget(self.btnConfig)
-
-        # YouTube Channels
-        mainChannelUrl = getattr(self.config, 'streamerYouTubeMainChannel', '').strip()
-        liveChannelUrl = getattr(self.config, 'streamerYouTubeLiveChannel', '').strip()
-
-        if mainChannelUrl or liveChannelUrl:
-            ytBox = QHBoxLayout()
-            ytBox.setSpacing(6)
-            if mainChannelUrl:
-                mainHandle = extractChannelHandle(mainChannelUrl, "@CanalPrincipal")
-                btnYtMain = QPushButton(f"📺 {mainHandle}")
-                btnYtMain.setCursor(Qt.CursorShape.PointingHandCursor)
-                btnYtMain.setToolTip(f"Canal Principal no YouTube:\n{mainChannelUrl}")
-                btnYtMain.setStyleSheet("""
-                    QPushButton {
-                        background-color: #1a1d26;
-                        color: #ff7675;
-                        border: 1px solid #ff4757;
-                        border-radius: 6px;
-                        padding: 4px 8px;
-                        font-size: 11px;
-                        font-weight: bold;
-                    }
-                    QPushButton:hover {
-                        background-color: #ff4757;
-                        color: #ffffff;
-                    }
-                """)
-                btnYtMain.clicked.connect(lambda: webbrowser.open(mainChannelUrl))
-                ytBox.addWidget(btnYtMain)
-
-            if liveChannelUrl:
-                liveHandle = extractChannelHandle(liveChannelUrl, "@CanalLives")
-                btnYtLive = QPushButton(f"🔴 {liveHandle}")
-                btnYtLive.setCursor(Qt.CursorShape.PointingHandCursor)
-                btnYtLive.setToolTip(f"Canal de Lives no YouTube:\n{liveChannelUrl}")
-                btnYtLive.setStyleSheet("""
-                    QPushButton {
-                        background-color: #1a1d26;
-                        color: #a29bfe;
-                        border: 1px solid #6c5ce7;
-                        border-radius: 6px;
-                        padding: 4px 8px;
-                        font-size: 11px;
-                        font-weight: bold;
-                    }
-                    QPushButton:hover {
-                        background-color: #6c5ce7;
-                        color: #ffffff;
-                    }
-                """)
-                btnYtLive.clicked.connect(lambda: webbrowser.open(liveChannelUrl))
-                ytBox.addWidget(btnYtLive)
-
-            headerLayout.addLayout(ytBox)
+        brandLayout.addWidget(titleLabel)
+        brandLayout.addWidget(subtitleLabel)
+        headerLayout.addWidget(brandFrame)
 
         headerLayout.addStretch()
 
-        # 5 Stat Cards
-        self.statTotal = self.createStatCard("0", "TERRITÓRIO")
-        self.statInstalled = self.createStatCard("0", "NA TOCA (INSTALADOS)")
-        self.statPlayed = self.createStatCard("0", "CAÇADAS (SESSÕES)")
-        self.statFinished = self.createStatCard("0", "DOMADOS (ZERADOS)")
-        self.statBacklog = self.createStatCard("0%", "CONCLUÍDO")
+        # 2. KPI Stats Ribbon (Integrated, sleek, frosted capsule)
+        ribbon = QFrame()
+        ribbon.setObjectName("StatRibbon")
+        ribbon.setMinimumWidth(450)
+        ribbonLayout = QHBoxLayout(ribbon)
+        ribbonLayout.setContentsMargins(12, 3, 12, 3)
+        ribbonLayout.setSpacing(8)
 
-        headerLayout.addWidget(self.statTotal)
-        headerLayout.addWidget(self.statInstalled)
-        headerLayout.addWidget(self.statPlayed)
-        headerLayout.addWidget(self.statFinished)
-        headerLayout.addWidget(self.statBacklog)
+        self.kpiTotal = self.createKpiItem("0", "Jogos", "#38bdf8", "Total de jogos no território")
+        self.kpiInstalled = self.createKpiItem("0", "Na Toca", "#10b981", "Jogos instalados no PC")
+        self.kpiPlayed = self.createKpiItem("0", "Caçadas", "#818cf8", "Sessões de gameplay")
+        self.kpiFinished = self.createKpiItem("0", "Zerados", "#f59e0b", "Jogos finalizados")
+        self.kpiBacklog = self.createKpiItem("0%", "Zerado", "#34d399", "Taxa de conclusão do backlog")
 
+        ribbonLayout.addWidget(self.kpiTotal)
+        ribbonLayout.addWidget(self.createDivider())
+        ribbonLayout.addWidget(self.kpiInstalled)
+        ribbonLayout.addWidget(self.createDivider())
+        ribbonLayout.addWidget(self.kpiPlayed)
+        ribbonLayout.addWidget(self.createDivider())
+        ribbonLayout.addWidget(self.kpiFinished)
+        ribbonLayout.addWidget(self.createDivider())
+        ribbonLayout.addWidget(self.kpiBacklog)
+
+        # Backward compatibility pointers
+        self.statTotal = self.kpiTotal
+        self.statInstalled = self.kpiInstalled
+        self.statPlayed = self.kpiPlayed
+        self.statFinished = self.kpiFinished
+        self.statBacklog = self.kpiBacklog
+
+        headerLayout.addWidget(ribbon)
+        headerLayout.addStretch()
+
+        # 3. Quick Action Toolbar
+        toolLayout = QHBoxLayout()
+        toolLayout.setSpacing(6)
+
+        # YouTube Channels (Compact, elegant icon buttons with rich tooltips)
+        mainChannelUrl = getattr(self.config, 'streamerYouTubeMainChannel', '').strip()
+        liveChannelUrl = getattr(self.config, 'streamerYouTubeLiveChannel', '').strip()
+        if mainChannelUrl:
+            mainHandle = extractChannelHandle(mainChannelUrl, "@CanalPrincipal")
+            btnYtMain = QPushButton("📺")
+            btnYtMain.setFixedSize(32, 28)
+            btnYtMain.setObjectName("BtnSecondary")
+            btnYtMain.setCursor(Qt.CursorShape.PointingHandCursor)
+            btnYtMain.setToolTip(f"Canal Principal no YouTube:\n{mainHandle}\n{mainChannelUrl}")
+            btnYtMain.setStyleSheet("color: #ff7675; border-color: #e11d48; font-weight: bold; font-size: 13px;")
+            btnYtMain.clicked.connect(lambda: webbrowser.open(mainChannelUrl))
+            toolLayout.addWidget(btnYtMain)
+
+        if liveChannelUrl:
+            liveHandle = extractChannelHandle(liveChannelUrl, "@CanalLives")
+            btnYtLive = QPushButton("🔴")
+            btnYtLive.setFixedSize(32, 28)
+            btnYtLive.setObjectName("BtnSecondary")
+            btnYtLive.setCursor(Qt.CursorShape.PointingHandCursor)
+            btnYtLive.setToolTip(f"Canal de Lives no YouTube:\n{liveHandle}\n{liveChannelUrl}")
+            btnYtLive.setStyleSheet("color: #a29bfe; border-color: #6366f1; font-weight: bold; font-size: 11px;")
+            btnYtLive.clicked.connect(lambda: webbrowser.open(liveChannelUrl))
+            toolLayout.addWidget(btnYtLive)
+
+        self.btnWebOverlay = QPushButton("📡 Overlay")
+        self.btnWebOverlay.setObjectName("BtnSecondary")
+        self.btnWebOverlay.setToolTip("Abrir Overlay Web HTML5 para OBS Studio")
+        self.btnWebOverlay.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnWebOverlay.clicked.connect(self.onOpenWebOverlay)
+        toolLayout.addWidget(self.btnWebOverlay)
+
+        self.btnAnalytics = QPushButton("📊 Métricas")
+        self.btnAnalytics.setObjectName("BtnSecondary")
+        self.btnAnalytics.setToolTip("Visualizar gráficos e estatísticas da biblioteca")
+        self.btnAnalytics.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnAnalytics.clicked.connect(self.onOpenAnalytics)
+        toolLayout.addWidget(self.btnAnalytics)
+
+        self.btnAchievements = QPushButton("🏆 Troféus")
+        self.btnAchievements.setObjectName("BtnSecondary")
+        self.btnAchievements.setToolTip("Galeria com conquistas e troféus")
+        self.btnAchievements.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnAchievements.clicked.connect(self.onOpenAchievements)
+        toolLayout.addWidget(self.btnAchievements)
+
+        self.btnSound = QPushButton("🔊")
+        self.btnSound.setFixedSize(32, 28)
+        self.btnSound.setObjectName("BtnSecondary")
+        self.btnSound.setToolTip("Ativar/Desativar efeitos sonoros")
+        self.btnSound.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnSound.clicked.connect(self.onToggleSound)
+        toolLayout.addWidget(self.btnSound)
+
+        self.btnConfig = QPushButton("⚙️ Config")
+        self.btnConfig.setObjectName("BtnConfig")
+        self.btnConfig.setToolTip("Painel de configurações gerais")
+        self.btnConfig.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnConfig.clicked.connect(self.onOpenConfigDialog)
+        toolLayout.addWidget(self.btnConfig)
+
+        headerLayout.addLayout(toolLayout)
         self.mainLayout.addLayout(headerLayout)
 
-    def createStatCard(self, initialValue, labelText):
-        card = QFrame()
-        card.setObjectName("StatCard")
-        layout = QVBoxLayout(card)
-        layout.setContentsMargins(10, 5, 10, 5)
-        layout.setSpacing(2)
+    def createKpiItem(self, initialValue, labelText, valueColor="#38bdf8", toolTip=""):
+        frame = QWidget()
+        if toolTip:
+            frame.setToolTip(toolTip)
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(6, 1, 6, 1)
+        layout.setSpacing(0)
 
         valLabel = QLabel(initialValue)
-        valLabel.setObjectName("StatValue")
+        valLabel.setObjectName("KpiValue")
+        valLabel.setStyleSheet(f"color: {valueColor}; font-weight: 800; font-size: 13px;")
         valLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         descLabel = QLabel(labelText)
-        descLabel.setObjectName("StatLabel")
+        descLabel.setObjectName("KpiLabel")
+        descLabel.setStyleSheet("color: #8fa6bd; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px;")
         descLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         layout.addWidget(valLabel)
         layout.addWidget(descLabel)
-        return card
+        return frame
+
+    def createDivider(self):
+        lbl = QLabel("│")
+        lbl.setObjectName("RibbonDivider")
+        lbl.setStyleSheet("color: #1e334a; font-size: 12px; margin: 0 1px;")
+        lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        return lbl
 
     # -------------------------------------------------------------
     # 2. Navigation Bar
     # -------------------------------------------------------------
     def buildNavBar(self):
-        navLayout = QHBoxLayout()
-        navLayout.setSpacing(10)
+        navContainer = QFrame()
+        navContainer.setObjectName("NavContainer")
+        navLayout = QHBoxLayout(navContainer)
+        navLayout.setContentsMargins(6, 4, 6, 4)
+        navLayout.setSpacing(6)
 
-        self.btnNavMain = QPushButton("🐾 Sorteador & Explorador")
+        self.btnNavMain = QPushButton("🎲 Sorteador & Biblioteca")
         self.btnNavMain.setProperty("class", "NavBtn")
         self.btnNavMain.setCheckable(True)
         self.btnNavMain.setChecked(True)
         self.btnNavMain.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnNavMain.clicked.connect(lambda: self.switchView(0))
 
-        self.btnNavGotd = QPushButton("❄️ Instinto Selvagem (Jogo do Dia)")
+        self.btnNavGotd = QPushButton("❄️ Jogo do Dia")
         self.btnNavGotd.setProperty("class", "NavBtn")
         self.btnNavGotd.setCheckable(True)
         self.btnNavGotd.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnNavGotd.clicked.connect(lambda: self.switchView(1))
 
-        self.btnNavGoty = QPushButton("🏆 Hall do GOTY (Ouro de Klondike)")
+        self.btnNavGoty = QPushButton("🏆 Hall do GOTY")
         self.btnNavGoty.setProperty("class", "NavBtn")
         self.btnNavGoty.setCheckable(True)
         self.btnNavGoty.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnNavGoty.clicked.connect(lambda: self.switchView(2))
 
-        self.btnNavChatChoice = QPushButton("🐺 Escolha da Matilha (Chat)")
+        self.btnNavChatChoice = QPushButton("🐺 Enquete Live")
         self.btnNavChatChoice.setProperty("class", "NavBtn")
         self.btnNavChatChoice.setCheckable(True)
         self.btnNavChatChoice.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnNavChatChoice.clicked.connect(lambda: self.switchView(3))
 
-        self.btnNavLiveHistory = QPushButton("📜 Trilhas Percorridas (Lives)")
+        self.btnNavLiveHistory = QPushButton("📜 Histórico de Lives")
         self.btnNavLiveHistory.setProperty("class", "NavBtn")
         self.btnNavLiveHistory.setCheckable(True)
         self.btnNavLiveHistory.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -352,18 +360,18 @@ class GamingDashboard(QMainWindow):
         # Streamer & OBS Controls
         self.chkRoulette = QCheckBox("🎰 Roleta Live")
         self.chkRoulette.setChecked(getattr(self.config, 'streamerRouletteEnabled', True))
-        self.chkRoulette.setToolTip("Ativa o efeito visual de slot machine/roleta com suspense antes de revelar o jogo")
+        self.chkRoulette.setToolTip("Ativa o efeito visual de suspense de roleta antes de revelar o jogo")
         self.chkRoulette.setStyleSheet("color: #38bdf8; font-weight: bold; font-size: 11px;")
         navLayout.addWidget(self.chkRoulette)
 
-        self.btnObsOverlay = QPushButton("🎥 Overlay OBS")
+        self.btnObsOverlay = QPushButton("🎥 Janela OBS")
         self.btnObsOverlay.setObjectName("BtnSecondary")
         self.btnObsOverlay.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnObsOverlay.setToolTip("Abre uma janela limpa com capa e título para captura direta de janela no OBS Studio")
+        self.btnObsOverlay.setToolTip("Abre uma janela limpa com capa e título para captura direta no OBS")
         self.btnObsOverlay.clicked.connect(self.onOpenObsOverlay)
         navLayout.addWidget(self.btnObsOverlay)
 
-        self.mainLayout.addLayout(navLayout)
+        self.mainLayout.addWidget(navContainer)
 
     def switchView(self, index):
         self.stack.setCurrentIndex(index)
@@ -389,61 +397,55 @@ class GamingDashboard(QMainWindow):
         widget = QWidget()
         layout = QVBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(10)
+        layout.setSpacing(8)
 
-        # Quick Live Themes Bar - Yukon Instincts
+        # Quick Live Themes / Filters Bar
         themeRow = QHBoxLayout()
-        themeRow.setSpacing(8)
-        themeLbl = QLabel("🐺 INSTINTO & TEMA:")
-        themeLbl.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        themeLbl.setStyleSheet("color: #38bdf8; letter-spacing: 1px;")
+        themeRow.setSpacing(6)
+        themeLbl = QLabel("🐺 FILTROS RÁPIDOS:")
+        themeLbl.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+        themeLbl.setStyleSheet("color: #38bdf8; letter-spacing: 0.6px;")
         themeRow.addWidget(themeLbl)
 
         themes = [
-            ("❄️ Todo o Território", "all"),
-            ("🐺 Presas Intocadas (0x)", "backlog"),
-            ("🎮 Consoles & Emuladores", "emulators"),
-            ("🕹️ Só Retrô (eXoDOS)", "retro"),
-            ("🚀 Só PC / Lojas", "modern"),
-            ("⭐ Favoritos da Matilha", "favorites")
+            ("✨ Todos", "all"),
+            ("🐺 Backlog (0x)", "backlog"),
+            ("🎮 Consoles", "emulators"),
+            ("🕹️ Retrô", "retro"),
+            ("🚀 PC / Lojas", "modern"),
+            ("⭐ Favoritos", "favorites")
         ]
-        for t_label, t_mode in themes:
+        self.themeGroup = QButtonGroup(self)
+        for i, (t_label, t_mode) in enumerate(themes):
             btn = QPushButton(t_label)
+            btn.setProperty("class", "FilterChip")
+            btn.setCheckable(True)
+            if i == 0:
+                btn.setChecked(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #0c1522;
-                    border: 1px solid #1c2f44;
-                    border-radius: 6px;
-                    padding: 5px 12px;
-                    font-size: 11px;
-                    font-weight: bold;
-                    color: #c8daea;
-                }
-                QPushButton:hover {
-                    background-color: #152438;
-                    border-color: #38bdf8;
-                    color: #ffffff;
-                }
-            """)
             btn.clicked.connect(lambda _, m=t_mode: self.onApplyLiveTheme(m))
+            self.themeGroup.addButton(btn)
             themeRow.addWidget(btn)
 
         themeRow.addStretch()
         layout.addLayout(themeRow)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setHandleWidth(8)
+        splitter.setHandleWidth(6)
 
         # Modular Hero Card Widget
         self.hero_card = HeroCardWidget(self)
+        self.hero_card.setMinimumWidth(320)
+        self.hero_card.setMaximumWidth(450)
         splitter.addWidget(self.hero_card)
 
         # Modular Database Browser Widget
         self.database_browser = DatabaseBrowserWidget(self)
         splitter.addWidget(self.database_browser)
 
-        splitter.setSizes([460, 680])
+        splitter.setSizes([380, 780])
+        splitter.setCollapsible(0, False)
+        splitter.setCollapsible(1, False)
         layout.addWidget(splitter)
         return widget
 
@@ -505,11 +507,17 @@ class GamingDashboard(QMainWindow):
 
         pct = round((finished / total) * 100, 1) if total > 0 else 0
 
-        self.statTotal.findChild(QLabel, "StatValue").setText(str(total))
-        self.statInstalled.findChild(QLabel, "StatValue").setText(str(installed))
-        self.statPlayed.findChild(QLabel, "StatValue").setText(str(played))
-        self.statFinished.findChild(QLabel, "StatValue").setText(str(finished))
-        self.statBacklog.findChild(QLabel, "StatValue").setText(f"{pct}%")
+        for target_w, val in [
+            (self.kpiTotal, str(total)),
+            (self.kpiInstalled, str(installed)),
+            (self.kpiPlayed, str(played)),
+            (self.kpiFinished, str(finished)),
+            (self.kpiBacklog, f"{pct}%")
+        ]:
+            if target_w:
+                lbl = target_w.findChild(QLabel, "KpiValue")
+                if lbl:
+                    lbl.setText(val)
 
     def refreshTable(self):
         if hasattr(self, 'database_browser'):
@@ -608,6 +616,48 @@ class GamingDashboard(QMainWindow):
         if hasattr(self.config, 'save_theme_setting'):
             self.config.save_theme_setting(self.bgImagePath, self.bgOpacity)
         get_sound_manager().play("snow_crunch")
+
+    def onPlayniteExportFinished(self, count: int = 0):
+        """Called when Playnite export finishes to reload library and refresh dashboard UI."""
+        logger.info(f"Playnite export finished ({count} games). Refreshing dashboard...")
+        try:
+            from aesgard.gameutil import scanAllSources
+            from aesgard.database import importContentToDatabase
+            new_items = scanAllSources(self.config)
+            importContentToDatabase(new_items)
+            clean_content = [item[0] if isinstance(item, (tuple, list)) else item for item in new_items]
+            self.content = clean_content
+            self.refreshStats()
+            self.refreshTable()
+            self.refreshGotyTable()
+            logger.info(f"Dashboard refreshed successfully with {len(self.content)} games.")
+        except Exception as e:
+            logger.exception(f"Error refreshing dashboard after Playnite export: {e}")
+
+    def onExportPlaynite(self):
+        """Triggers the Playnite export flow via the unified config dialog."""
+        self.onOpenConfigDialog()
+
+    def onSyncSources(self):
+        """Triggers full scan of sources and refreshes the dashboard."""
+        try:
+            from aesgard.gameutil import scanAllSources
+            from aesgard.database import importContentToDatabase
+            new_items = scanAllSources(self.config)
+            importContentToDatabase(new_items)
+            clean_content = [item[0] if isinstance(item, (tuple, list)) else item for item in new_items]
+            self.content = clean_content
+            self.refreshStats()
+            self.refreshTable()
+            self.refreshGotyTable()
+        except Exception as e:
+            logger.exception(f"Error in onSyncSources: {e}")
+
+    def onCleanDatabase(self):
+        """Refreshes stats and tables after database cleanup."""
+        self.refreshStats()
+        self.refreshTable()
+        self.refreshGotyTable()
 
 
 def showDashboard(choosedGame, steamOwnedGames, content, config):

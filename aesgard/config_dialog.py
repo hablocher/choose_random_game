@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QLineEdit, QCheckBox, QSlider, QSpinBox, QComboBox, QFileDialog,
     QTabWidget, QFrame, QScrollArea, QMessageBox, QGroupBox
 )
-from PyQt6.QtCore import Qt, QSize, pyqtSignal
+from PyQt6.QtCore import Qt, QSize, pyqtSignal, QThread, QTimer
 from PyQt6.QtGui import QFont, QPixmap, QIcon, QColor
 
 from aesgard.sound import get_sound_manager
@@ -44,7 +44,7 @@ QTabBar::tab {
     border-bottom: none;
     border-top-left-radius: 6px;
     border-top-right-radius: 6px;
-    padding: 9px 18px;
+    padding: 10px 20px;
     font-size: 12px;
     font-weight: bold;
     margin-right: 4px;
@@ -62,12 +62,21 @@ QTabBar::tab:selected {
     border-bottom: 2px solid #09111b;
 }
 
+QScrollArea {
+    background: #09111b;
+    border: none;
+}
+
+QWidget#ScrollContent {
+    background: #09111b;
+}
+
 QGroupBox {
-    background: rgba(16, 26, 38, 0.6);
-    border: 1px solid #1c3247;
+    background-color: #0c1622;
+    border: 1px solid #1e334a;
     border-radius: 8px;
     margin-top: 18px;
-    padding: 14px 12px 12px 12px;
+    padding: 16px 14px 14px 14px;
     font-size: 12px;
     font-weight: bold;
     color: #38bdf8;
@@ -76,8 +85,11 @@ QGroupBox {
 QGroupBox::title {
     subcontrol-origin: margin;
     subcontrol-position: top left;
-    padding: 0 8px;
-    background-color: #09111b;
+    padding: 2px 10px;
+    background-color: #0e1c2c;
+    border: 1px solid #1e334a;
+    border-radius: 4px;
+    color: #7dd3fc;
 }
 
 QLabel {
@@ -98,6 +110,7 @@ QLineEdit {
     padding: 6px 10px;
     color: #ffffff;
     font-size: 12px;
+    min-height: 32px;
 }
 QLineEdit:focus {
     border-color: #38bdf8;
@@ -107,9 +120,10 @@ QComboBox {
     background-color: #0c1420;
     border: 1px solid #1c2f44;
     border-radius: 6px;
-    padding: 6px 10px;
+    padding: 4px 10px;
     color: #ffffff;
     font-size: 12px;
+    min-height: 32px;
 }
 QComboBox:hover {
     border-color: #38bdf8;
@@ -122,16 +136,18 @@ QSpinBox {
     padding: 4px 8px;
     color: #ffffff;
     font-size: 12px;
+    min-height: 32px;
 }
 
 QCheckBox {
     color: #e2ecf5;
     font-size: 12px;
     spacing: 8px;
+    min-height: 24px;
 }
 QCheckBox::indicator {
-    width: 16px;
-    height: 16px;
+    width: 18px;
+    height: 18px;
     border: 1px solid #1c3247;
     border-radius: 4px;
     background: #0c1420;
@@ -160,47 +176,178 @@ QSlider::handle:horizontal {
     border-radius: 7px;
 }
 
-QPushButton.ActionBtn {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #0369a1);
+/* ========================================================================= */
+/* Buttons Hierarchy in Settings Window (High Visibility & Interactive)      */
+/* ========================================================================= */
+
+/* Primary Action Buttons (Playnite Export, Sync, Clean DB, Backup, Overlay) */
+QPushButton.ActionBtn, QPushButton[class="ActionBtn"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:0.5 #0ea5e9, stop:1 #0284c7);
     color: #ffffff;
     font-size: 12px;
-    font-weight: bold;
-    border: none;
-    border-radius: 6px;
-    padding: 7px 14px;
+    font-weight: 800;
+    border: 1.5px solid #38bdf8;
+    border-radius: 7px;
+    padding: 8px 18px;
+    min-height: 36px;
+    letter-spacing: 0.3px;
 }
-QPushButton.ActionBtn:hover {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0369a1, stop:1 #38bdf8);
+QPushButton.ActionBtn:hover, QPushButton[class="ActionBtn"]:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0ea5e9, stop:0.5 #38bdf8, stop:1 #0ea5e9);
+    border: 1.5px solid #bae6fd;
+    color: #ffffff;
+}
+QPushButton.ActionBtn:pressed, QPushButton[class="ActionBtn"]:pressed {
+    background: #0369a1;
+    border-color: #0284c7;
+    padding-top: 10px;
+    padding-left: 20px;
+}
+QPushButton.ActionBtn:disabled, QPushButton[class="ActionBtn"]:disabled {
+    background: #142232;
+    color: #627d98;
+    border: 1.5px solid #1c3247;
+}
+QPushButton.ActionBtn[running="true"], QPushButton[class="ActionBtn"][running="true"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #d97706, stop:0.5 #f59e0b, stop:1 #d97706);
+    color: #ffffff;
+    border: 1.5px solid #fde68a;
+    font-weight: 800;
 }
 
-QPushButton.SecondaryBtn {
-    background-color: #121d2a;
-    border: 1px solid #1f344a;
-    color: #cbd5e1;
+/* Secondary Buttons (Browse, Test Sound, Cancel) */
+QPushButton.SecondaryBtn, QPushButton[class="SecondaryBtn"] {
+    background-color: #172639;
+    border: 1.5px solid #2d4a6f;
+    color: #f0f6fc;
     font-size: 12px;
-    font-weight: 600;
-    border-radius: 6px;
-    padding: 6px 12px;
+    font-weight: 700;
+    border-radius: 7px;
+    padding: 7px 16px;
+    min-height: 34px;
 }
-QPushButton.SecondaryBtn:hover {
-    background-color: #1a2c3f;
+QPushButton.SecondaryBtn:hover, QPushButton[class="SecondaryBtn"]:hover {
+    background-color: #243c5b;
     border-color: #38bdf8;
     color: #ffffff;
 }
+QPushButton.SecondaryBtn:pressed, QPushButton[class="SecondaryBtn"]:pressed {
+    background-color: #0f1926;
+    border-color: #0284c7;
+    padding-top: 9px;
+    padding-left: 18px;
+}
+QPushButton.SecondaryBtn:disabled, QPushButton[class="SecondaryBtn"]:disabled {
+    background-color: #0e1622;
+    border-color: #1b2c40;
+    color: #486581;
+}
+QPushButton.SecondaryBtn[running="true"], QPushButton[class="SecondaryBtn"][running="true"] {
+    background: #d97706;
+    color: #ffffff;
+    border-color: #fde68a;
+}
 
-QPushButton.SaveBtn {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
+/* Danger / Reset Button */
+QPushButton.ResetBtn, QPushButton[class="ResetBtn"] {
+    background-color: #212530;
+    border: 1.5px solid #544329;
+    color: #fbbf24;
+    font-size: 12px;
+    font-weight: 700;
+    border-radius: 7px;
+    padding: 7px 16px;
+    min-height: 34px;
+}
+QPushButton.ResetBtn:hover, QPushButton[class="ResetBtn"]:hover {
+    background-color: #332918;
+    border-color: #f59e0b;
+    color: #fef08a;
+}
+QPushButton.ResetBtn:pressed, QPushButton[class="ResetBtn"]:pressed {
+    background-color: #161209;
+    padding-top: 9px;
+    padding-left: 18px;
+}
+
+/* Save Settings Button (Rich Emerald Green) */
+QPushButton.SaveBtn, QPushButton[class="SaveBtn"] {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:0.5 #10b981, stop:1 #059669);
     color: #ffffff;
     font-size: 13px;
-    font-weight: bold;
-    border: none;
-    border-radius: 6px;
-    padding: 9px 24px;
+    font-weight: 800;
+    border: 1.5px solid #34d399;
+    border-radius: 8px;
+    padding: 9px 28px;
+    min-height: 38px;
+    letter-spacing: 0.4px;
 }
-QPushButton.SaveBtn:hover {
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10b981, stop:1 #34d399);
+QPushButton.SaveBtn:hover, QPushButton[class="SaveBtn"]:hover {
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10b981, stop:0.5 #34d399, stop:1 #10b981);
+    border-color: #a7f3d0;
+    color: #ffffff;
+}
+QPushButton.SaveBtn:pressed, QPushButton[class="SaveBtn"]:pressed {
+    background: #047857;
+    border-color: #059669;
+    padding-top: 11px;
+    padding-left: 30px;
+}
+QPushButton.SaveBtn[running="true"], QPushButton[class="SaveBtn"][running="true"] {
+    background: #047857;
+    border-color: #6ee7b7;
+}
+
+QScrollBar:vertical {
+    border: none;
+    background: #09111b;
+    width: 8px;
+    margin: 0px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical {
+    background: #1c3247;
+    min-height: 24px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #38bdf8;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+    background: none;
+    border: none;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: none;
+    border: none;
+}
+QScrollBar::corner {
+    background: transparent;
 }
 """
+
+
+class ConfigActionWorker(QThread):
+    """Worker thread to run asynchronous settings operations without freezing the UI."""
+    finished = pyqtSignal(dict)
+
+    def __init__(self, target_func, *args, **kwargs):
+        super().__init__()
+        self.target_func = target_func
+        self.args = args
+        self.kwargs = kwargs
+
+    def run(self):
+        try:
+            res = self.target_func(*self.args, **self.kwargs)
+            if not isinstance(res, dict):
+                res = {"success": True, "result": res}
+            self.finished.emit(res)
+        except Exception as e:
+            logger.exception("Error in ConfigActionWorker execution")
+            self.finished.emit({"success": False, "error": str(e)})
+
 
 
 class ConfigDialog(QDialog):
@@ -221,8 +368,8 @@ class ConfigDialog(QDialog):
         self.dashboard = actual_parent
         self.config = actual_config
         self.setWindowTitle("⚙️ Configurações • Canino Gaming")
-        self.resize(760, 600)
-        self.setMinimumSize(700, 540)
+        self.resize(860, 680)
+        self.setMinimumSize(800, 580)
         self.setStyleSheet(CONFIG_DIALOG_STYLESHEET)
 
         self.mainLayout = QVBoxLayout(self)
@@ -262,7 +409,9 @@ class ConfigDialog(QDialog):
         bottomLayout.setSpacing(10)
 
         self.btnReset = QPushButton("🔄 Restaurar Padrões")
-        self.btnReset.setProperty("class", "SecondaryBtn")
+        self.btnReset.setProperty("class", "ResetBtn")
+        self.btnReset.setMinimumHeight(38)
+        self.btnReset.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnReset.clicked.connect(self.onResetDefaults)
         bottomLayout.addWidget(self.btnReset)
 
@@ -270,11 +419,15 @@ class ConfigDialog(QDialog):
 
         self.btnCancel = QPushButton("❌ Cancelar")
         self.btnCancel.setProperty("class", "SecondaryBtn")
+        self.btnCancel.setMinimumHeight(38)
+        self.btnCancel.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnCancel.clicked.connect(self.reject)
         bottomLayout.addWidget(self.btnCancel)
 
         self.btnSave = QPushButton("💾 Salvar Configurações")
         self.btnSave.setProperty("class", "SaveBtn")
+        self.btnSave.setMinimumHeight(40)
+        self.btnSave.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnSave.clicked.connect(self.onSaveSettings)
         bottomLayout.addWidget(self.btnSave)
 
@@ -283,8 +436,22 @@ class ConfigDialog(QDialog):
         # Load values into UI
         self.loadCurrentSettings()
 
+    def _wrapInScrollArea(self, widget: QWidget) -> QScrollArea:
+        """Wraps a tab page inside a smooth scroll area so content is never squashed."""
+        widget.setObjectName("ScrollContent")
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(widget)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setContentsMargins(0, 0, 0, 0)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        scroll.viewport().setStyleSheet("background: #09111b;")
+        scroll.setStyleSheet("QScrollArea { background: #09111b; border: none; }")
+        return scroll
+
     # -------------------------------------------------------------
-    # Tab 1: 🐺 Tema & Fundo (Caninos Brancos)
+    # Tab 1: 🐺 Tema e Fundo (Caninos Brancos)
     # -------------------------------------------------------------
     def buildThemeTab(self):
         tab = QWidget()
@@ -292,8 +459,8 @@ class ConfigDialog(QDialog):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(14)
 
-        # Group 1: Plano de Fundo & Edições de Caninos Brancos
-        grpBg = QGroupBox("🖼️ Plano de Fundo & Edições de Caninos Brancos")
+        # Group 1: Plano de Fundo e Edições de Caninos Brancos
+        grpBg = QGroupBox("🖼️ Plano de Fundo e Edições de Caninos Brancos")
         bgLayout = QVBoxLayout(grpBg)
         bgLayout.setSpacing(10)
 
@@ -316,11 +483,15 @@ class ConfigDialog(QDialog):
         pathRow = QHBoxLayout()
         pathRow.addWidget(QLabel("Caminho da Imagem:"))
         self.txtBgPath = QLineEdit()
+        self.txtBgPath.setMinimumHeight(32)
         self.txtBgPath.textChanged.connect(self.updateImagePreview)
         pathRow.addWidget(self.txtBgPath, 1)
 
         self.btnBrowseBg = QPushButton("📁 Procurar...")
         self.btnBrowseBg.setProperty("class", "SecondaryBtn")
+        self.btnBrowseBg.setFixedWidth(120)
+        self.btnBrowseBg.setMinimumHeight(34)
+        self.btnBrowseBg.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnBrowseBg.clicked.connect(self.onBrowseBackground)
         pathRow.addWidget(self.btnBrowseBg)
         bgLayout.addLayout(pathRow)
@@ -360,8 +531,8 @@ class ConfigDialog(QDialog):
         bgLayout.addLayout(previewRow)
         layout.addWidget(grpBg)
 
-        # Group 2: Efeitos Sonoros Selvagens & Volume
-        grpSfx = QGroupBox("🔊 Efeitos Sonoros Selvagens & Áudio")
+        # Group 2: Efeitos Sonoros Selvagens e Áudio
+        grpSfx = QGroupBox("🔊 Efeitos Sonoros Selvagens e Áudio")
         sfxLayout = QVBoxLayout(grpSfx)
         sfxLayout.setSpacing(10)
 
@@ -382,6 +553,9 @@ class ConfigDialog(QDialog):
 
         self.btnTestSound = QPushButton("🔊 Testar Uivo")
         self.btnTestSound.setProperty("class", "SecondaryBtn")
+        self.btnTestSound.setFixedWidth(135)
+        self.btnTestSound.setMinimumHeight(34)
+        self.btnTestSound.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnTestSound.clicked.connect(self.onTestSound)
         volRow.addWidget(self.btnTestSound)
         sfxLayout.addLayout(volRow)
@@ -389,10 +563,10 @@ class ConfigDialog(QDialog):
         layout.addWidget(grpSfx)
         layout.addStretch()
 
-        self.tabs.addTab(tab, "🐺 Tema & Fundo")
+        self.tabs.addTab(self._wrapInScrollArea(tab), "🐺 Tema e Fundo")
 
     # -------------------------------------------------------------
-    # Tab 2: 📺 Streamer & Live Assistant
+    # Tab 2: 📺 Streamer e Live Assistant
     # -------------------------------------------------------------
     def buildStreamerTab(self):
         tab = QWidget()
@@ -409,6 +583,7 @@ class ConfigDialog(QDialog):
         rowMain.addWidget(QLabel("Canal Principal (URL):"))
         self.txtYtMain = QLineEdit()
         self.txtYtMain.setPlaceholderText("https://www.youtube.com/@CanalPrincipal")
+        self.txtYtMain.setMinimumHeight(32)
         rowMain.addWidget(self.txtYtMain, 1)
         ytLayout.addLayout(rowMain)
 
@@ -416,13 +591,14 @@ class ConfigDialog(QDialog):
         rowLive.addWidget(QLabel("Canal de Lives (URL):"))
         self.txtYtLive = QLineEdit()
         self.txtYtLive.setPlaceholderText("https://www.youtube.com/@CanalLives")
+        self.txtYtLive.setMinimumHeight(32)
         rowLive.addWidget(self.txtYtLive, 1)
         ytLayout.addLayout(rowLive)
 
         layout.addWidget(grpYt)
 
         # Roulette & Animation Group
-        grpRoulette = QGroupBox("🎲 Roleta do Sorteador & Sorteios ao Vivo")
+        grpRoulette = QGroupBox("🎲 Roleta do Sorteador e Sorteios ao Vivo")
         rLayout = QVBoxLayout(grpRoulette)
         rLayout.setSpacing(8)
 
@@ -435,6 +611,7 @@ class ConfigDialog(QDialog):
         self.spinRouletteDur.setRange(800, 8000)
         self.spinRouletteDur.setSingleStep(200)
         self.spinRouletteDur.setSuffix(" ms")
+        self.spinRouletteDur.setMinimumHeight(32)
         durRow.addWidget(self.spinRouletteDur)
         durRow.addWidget(QLabel("(Ex: 2600 ms = 2.6 segundos)"))
         durRow.addStretch()
@@ -445,7 +622,7 @@ class ConfigDialog(QDialog):
         # Web Overlay for OBS Studio
         grpObs = QGroupBox("📡 Overlay HTML5 para OBS Studio")
         obsLayout = QVBoxLayout(grpObs)
-        obsLayout.setSpacing(8)
+        obsLayout.setSpacing(10)
 
         obsInfo = QLabel("O Canino Gaming roda um servidor local transparente em <b>http://localhost:8089/overlay</b> para capturar no OBS como Navegador.")
         obsInfo.setWordWrap(True)
@@ -455,21 +632,24 @@ class ConfigDialog(QDialog):
         chromaRow.addWidget(QLabel("Chroma Key Padrão:"))
         self.comboChroma = QComboBox()
         self.comboChroma.addItems(["dark (Transparência Escura)", "green (Verde #00FF00)", "magenta (Magenta #FF00FF)", "transparent (Transparente)"])
+        self.comboChroma.setMinimumHeight(32)
         chromaRow.addWidget(self.comboChroma, 1)
 
         self.btnOpenOverlay = QPushButton("🌐 Abrir Overlay no Navegador")
         self.btnOpenOverlay.setProperty("class", "ActionBtn")
-        self.btnOpenOverlay.clicked.connect(lambda: webbrowser.open("http://localhost:8089/overlay"))
+        self.btnOpenOverlay.setMinimumHeight(38)
+        self.btnOpenOverlay.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnOpenOverlay.clicked.connect(self.onOpenOverlayBrowser)
         chromaRow.addWidget(self.btnOpenOverlay)
         obsLayout.addLayout(chromaRow)
 
         layout.addWidget(grpObs)
         layout.addStretch()
 
-        self.tabs.addTab(tab, "📺 Streamer & Live")
+        self.tabs.addTab(self._wrapInScrollArea(tab), "📺 Streamer e Live")
 
     # -------------------------------------------------------------
-    # Tab 3: 🎮 Fontes de Jogos & Integrações
+    # Tab 3: 🎮 Fontes de Jogos e Integrações
     # -------------------------------------------------------------
     def buildSourcesTab(self):
         tab = QWidget()
@@ -480,7 +660,7 @@ class ConfigDialog(QDialog):
         # Playnite Group
         grpPlaynite = QGroupBox("⚡ Integração Playnite (Steam, GOG, Epic, Emuladores)")
         pnLayout = QVBoxLayout(grpPlaynite)
-        pnLayout.setSpacing(8)
+        pnLayout.setSpacing(10)
 
         self.chkPlayniteEnabled = QCheckBox("Ativar integração com biblioteca do Playnite")
         pnLayout.addWidget(self.chkPlayniteEnabled)
@@ -488,9 +668,13 @@ class ConfigDialog(QDialog):
         pnRow = QHBoxLayout()
         pnRow.addWidget(QLabel("Pasta do Playnite:"))
         self.txtPlaynitePath = QLineEdit()
+        self.txtPlaynitePath.setMinimumHeight(32)
         pnRow.addWidget(self.txtPlaynitePath, 1)
         self.btnBrowsePlaynite = QPushButton("📁 Procurar...")
         self.btnBrowsePlaynite.setProperty("class", "SecondaryBtn")
+        self.btnBrowsePlaynite.setFixedWidth(120)
+        self.btnBrowsePlaynite.setMinimumHeight(34)
+        self.btnBrowsePlaynite.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnBrowsePlaynite.clicked.connect(self.onBrowsePlaynite)
         pnRow.addWidget(self.btnBrowsePlaynite)
         pnLayout.addLayout(pnRow)
@@ -501,17 +685,24 @@ class ConfigDialog(QDialog):
         btnExportRow = QHBoxLayout()
         self.btnRunExport = QPushButton("⚡ Re-exportar Biblioteca do Playnite Agora")
         self.btnRunExport.setProperty("class", "ActionBtn")
+        self.btnRunExport.setMinimumHeight(38)
+        self.btnRunExport.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnRunExport.clicked.connect(self.onExportPlayniteTriggered)
         btnExportRow.addWidget(self.btnRunExport)
         btnExportRow.addStretch()
         pnLayout.addLayout(btnExportRow)
+
+        self.lblExportStatus = QLabel("")
+        self.lblExportStatus.setWordWrap(True)
+        self.lblExportStatus.setStyleSheet("font-size: 11px; font-weight: 600; padding: 2px 0;")
+        pnLayout.addWidget(self.lblExportStatus)
 
         layout.addWidget(grpPlaynite)
 
         # Steam Group
         grpSteam = QGroupBox("💨 Integração Steam")
         steamLayout = QVBoxLayout(grpSteam)
-        steamLayout.setSpacing(8)
+        steamLayout.setSpacing(10)
 
         self.chkSteamEnabled = QCheckBox("Ativar integração direta com Steam")
         steamLayout.addWidget(self.chkSteamEnabled)
@@ -519,9 +710,13 @@ class ConfigDialog(QDialog):
         steamRow = QHBoxLayout()
         steamRow.addWidget(QLabel("Pasta do Steam:"))
         self.txtSteamPath = QLineEdit()
+        self.txtSteamPath.setMinimumHeight(32)
         steamRow.addWidget(self.txtSteamPath, 1)
         self.btnBrowseSteam = QPushButton("📁 Procurar...")
         self.btnBrowseSteam.setProperty("class", "SecondaryBtn")
+        self.btnBrowseSteam.setFixedWidth(120)
+        self.btnBrowseSteam.setMinimumHeight(34)
+        self.btnBrowseSteam.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnBrowseSteam.clicked.connect(self.onBrowseSteam)
         steamRow.addWidget(self.btnBrowseSteam)
         steamLayout.addLayout(steamRow)
@@ -529,16 +724,20 @@ class ConfigDialog(QDialog):
         layout.addWidget(grpSteam)
 
         # Retro / eXoDOS Group
-        grpRetro = QGroupBox("📜 eXoDOS & Clássicos MS-DOS")
+        grpRetro = QGroupBox("📜 eXoDOS e Clássicos MS-DOS")
         retroLayout = QVBoxLayout(grpRetro)
-        retroLayout.setSpacing(8)
+        retroLayout.setSpacing(10)
 
         exoRow = QHBoxLayout()
         exoRow.addWidget(QLabel("Pasta do eXoDOS:"))
         self.txtExodosPath = QLineEdit()
+        self.txtExodosPath.setMinimumHeight(32)
         exoRow.addWidget(self.txtExodosPath, 1)
         self.btnBrowseExodos = QPushButton("📁 Procurar...")
         self.btnBrowseExodos.setProperty("class", "SecondaryBtn")
+        self.btnBrowseExodos.setFixedWidth(120)
+        self.btnBrowseExodos.setMinimumHeight(34)
+        self.btnBrowseExodos.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnBrowseExodos.clicked.connect(self.onBrowseExodos)
         exoRow.addWidget(self.btnBrowseExodos)
         retroLayout.addLayout(exoRow)
@@ -546,10 +745,10 @@ class ConfigDialog(QDialog):
         layout.addWidget(grpRetro)
         layout.addStretch()
 
-        self.tabs.addTab(tab, "🎮 Fontes & Integrações")
+        self.tabs.addTab(self._wrapInScrollArea(tab), "🎮 Fontes e Integrações")
 
     # -------------------------------------------------------------
-    # Tab 4: 🛠️ Manutenção & Banco
+    # Tab 4: 🛠️ Manutenção do Banco
     # -------------------------------------------------------------
     def buildMaintenanceTab(self):
         tab = QWidget()
@@ -558,17 +757,21 @@ class ConfigDialog(QDialog):
         layout.setSpacing(14)
 
         # General Library Options
-        grpGeneral = QGroupBox("🎲 Parâmetros de Sorteio & Capas")
+        grpGeneral = QGroupBox("🎲 Parâmetros de Sorteio e Capas")
         genLayout = QVBoxLayout(grpGeneral)
-        genLayout.setSpacing(8)
+        genLayout.setSpacing(10)
 
         sampleRow = QHBoxLayout()
         sampleRow.addWidget(QLabel("Tamanho da Amostra Randômica (Sample Size):"))
         self.spinSampleSize = QSpinBox()
         self.spinSampleSize.setRange(5, 200)
         self.spinSampleSize.setValue(25)
+        self.spinSampleSize.setFixedWidth(75)
+        self.spinSampleSize.setMinimumHeight(32)
         sampleRow.addWidget(self.spinSampleSize)
-        sampleRow.addWidget(QLabel("jogos (Garante variedade estocástica a cada sorteio)"))
+        lblSampleDesc = QLabel("jogos por sorteio (variedade estocástica)")
+        lblSampleDesc.setStyleSheet("color: #8da4b8;")
+        sampleRow.addWidget(lblSampleDesc)
         sampleRow.addStretch()
         genLayout.addLayout(sampleRow)
 
@@ -583,8 +786,11 @@ class ConfigDialog(QDialog):
         actLayout.setSpacing(12)
 
         syncRow = QHBoxLayout()
-        self.btnDoSync = QPushButton("🔄 Sincronizar Todas as Fontes")
+        self.btnDoSync = QPushButton("🔄 Sincronizar Fontes")
         self.btnDoSync.setProperty("class", "ActionBtn")
+        self.btnDoSync.setFixedWidth(240)
+        self.btnDoSync.setMinimumHeight(38)
+        self.btnDoSync.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnDoSync.clicked.connect(self.onTriggerSyncSources)
         syncRow.addWidget(self.btnDoSync)
         syncLbl = QLabel("Re-escaneia Playnite, atalhos do desktop e pastas locais para cadastrar novos jogos.")
@@ -595,6 +801,9 @@ class ConfigDialog(QDialog):
         cleanRow = QHBoxLayout()
         self.btnDoClean = QPushButton("🧹 Limpar Banco de Dados")
         self.btnDoClean.setProperty("class", "ActionBtn")
+        self.btnDoClean.setFixedWidth(240)
+        self.btnDoClean.setMinimumHeight(38)
+        self.btnDoClean.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnDoClean.clicked.connect(self.onTriggerCleanDb)
         cleanRow.addWidget(self.btnDoClean)
         cleanLbl = QLabel("Verifica jogos não mais instalados e os atualiza sem apagar histórico ou favoritos.")
@@ -603,8 +812,11 @@ class ConfigDialog(QDialog):
         actLayout.addLayout(cleanRow)
 
         backupRow = QHBoxLayout()
-        self.btnDoBackup = QPushButton("💾 Fazer Backup de Saves & Banco")
+        self.btnDoBackup = QPushButton("💾 Fazer Backup de Saves e Banco")
         self.btnDoBackup.setProperty("class", "ActionBtn")
+        self.btnDoBackup.setFixedWidth(240)
+        self.btnDoBackup.setMinimumHeight(38)
+        self.btnDoBackup.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnDoBackup.clicked.connect(self.onTriggerBackup)
         backupRow.addWidget(self.btnDoBackup)
         backupLbl = QLabel("Cria um backup compactado de segurança com o banco de dados e arquivos locais.")
@@ -612,10 +824,15 @@ class ConfigDialog(QDialog):
         backupRow.addWidget(backupLbl, 1)
         actLayout.addLayout(backupRow)
 
+        self.lblMaintenanceStatus = QLabel("")
+        self.lblMaintenanceStatus.setWordWrap(True)
+        self.lblMaintenanceStatus.setStyleSheet("font-size: 11px; font-weight: 600; padding: 2px 0;")
+        actLayout.addWidget(self.lblMaintenanceStatus)
+
         layout.addWidget(grpActions)
         layout.addStretch()
 
-        self.tabs.addTab(tab, "🛠️ Manutenção & Banco")
+        self.tabs.addTab(self._wrapInScrollArea(tab), "🛠️ Manutenção do Banco")
 
     # -------------------------------------------------------------
     # Logic: Load & Save
@@ -669,6 +886,12 @@ class ConfigDialog(QDialog):
 
     def onSaveSettings(self):
         """Persists all configuration to choose_random_game.ini and applies live updates."""
+        get_sound_manager().play("click")
+        self.btnSave.setText("⏳ Salvando Configurações...")
+        self.btnSave.setProperty("running", "true")
+        self.btnSave.style().unpolish(self.btnSave)
+        self.btnSave.style().polish(self.btnSave)
+
         settings = {
             "THEME": {
                 "backgroundImage": self.txtBgPath.text().strip(),
@@ -719,12 +942,20 @@ class ConfigDialog(QDialog):
 
             # Audio confirmation
             sm.play("snow_crunch")
-            QMessageBox.information(self, "Sucesso", "Configurações salvas com sucesso no choose_random_game.ini!")
-            self.accept()
+            self.btnSave.setText("✅ Configurações Salvas!")
+            self.btnSave.style().unpolish(self.btnSave)
+            self.btnSave.style().polish(self.btnSave)
+
+            QTimer.singleShot(400, self.accept)
         else:
+            self.btnSave.setText("💾 Salvar Configurações")
+            self.btnSave.setProperty("running", "false")
+            self.btnSave.style().unpolish(self.btnSave)
+            self.btnSave.style().polish(self.btnSave)
             QMessageBox.critical(self, "Erro", "Não foi possível gravar no arquivo choose_random_game.ini.")
 
     def onResetDefaults(self):
+        get_sound_manager().play("click")
         confirm = QMessageBox.question(
             self,
             "Restaurar Padrões",
@@ -743,7 +974,7 @@ class ConfigDialog(QDialog):
             self.chkFetchCovers.setChecked(True)
 
     # -------------------------------------------------------------
-    # Helper Handlers
+    # Helper Handlers & Visual Click Feedback
     # -------------------------------------------------------------
     def onPresetChanged(self, idx):
         presets = [
@@ -789,11 +1020,43 @@ class ConfigDialog(QDialog):
         get_sound_manager().set_volume(val / 100.0)
 
     def onTestSound(self):
+        """Visual indication when testing sound."""
+        self.btnTestSound.setText("🐺 Uivando... 🐾")
+        self.btnTestSound.setProperty("running", "true")
+        self.btnTestSound.style().unpolish(self.btnTestSound)
+        self.btnTestSound.style().polish(self.btnTestSound)
+
         sm = get_sound_manager()
         sm.set_volume(self.sliderVolume.value() / 100.0)
         sm.play("wolf_howl")
 
+        QTimer.singleShot(1400, self._restoreTestSoundBtn)
+
+    def _restoreTestSoundBtn(self):
+        self.btnTestSound.setText("🔊 Testar Uivo")
+        self.btnTestSound.setProperty("running", "false")
+        self.btnTestSound.style().unpolish(self.btnTestSound)
+        self.btnTestSound.style().polish(self.btnTestSound)
+
+    def onOpenOverlayBrowser(self):
+        """Visual indication when opening OBS overlay in browser."""
+        get_sound_manager().play("click")
+        self.btnOpenOverlay.setText("🌐 Abrindo no Navegador...")
+        self.btnOpenOverlay.setProperty("running", "true")
+        self.btnOpenOverlay.style().unpolish(self.btnOpenOverlay)
+        self.btnOpenOverlay.style().polish(self.btnOpenOverlay)
+
+        webbrowser.open("http://localhost:8089/overlay")
+        QTimer.singleShot(1500, self._restoreOverlayBtn)
+
+    def _restoreOverlayBtn(self):
+        self.btnOpenOverlay.setText("🌐 Abrir Overlay no Navegador")
+        self.btnOpenOverlay.setProperty("running", "false")
+        self.btnOpenOverlay.style().unpolish(self.btnOpenOverlay)
+        self.btnOpenOverlay.style().polish(self.btnOpenOverlay)
+
     def onBrowseBackground(self):
+        get_sound_manager().play("click")
         file_path, _ = QFileDialog.getOpenFileName(
             self,
             "Selecionar Imagem de Fundo",
@@ -805,58 +1068,259 @@ class ConfigDialog(QDialog):
             self.comboBgPresets.setCurrentIndex(4)
 
     def onBrowsePlaynite(self):
+        get_sound_manager().play("click")
         folder = QFileDialog.getExistingDirectory(self, "Selecionar Pasta de Instalação do Playnite")
         if folder:
             self.txtPlaynitePath.setText(folder)
 
     def onBrowseSteam(self):
+        get_sound_manager().play("click")
         folder = QFileDialog.getExistingDirectory(self, "Selecionar Pasta do Steam")
         if folder:
             self.txtSteamPath.setText(folder)
 
     def onBrowseExodos(self):
+        get_sound_manager().play("click")
         folder = QFileDialog.getExistingDirectory(self, "Selecionar Pasta do eXoDOS")
         if folder:
             self.txtExodosPath.setText(folder)
 
+    # -------------------------------------------------------------
+    # Action Operations with Immediate Visual Click Feedback & Worker Threads
+    # -------------------------------------------------------------
     def onExportPlayniteTriggered(self):
-        if self.dashboard and hasattr(self.dashboard, 'onExportPlaynite'):
-            self.dashboard.onExportPlaynite()
+        """
+        Triggers Playnite library export with immediate visual click indication,
+        progress state, and background execution to keep UI responsive.
+        """
+        get_sound_manager().play("click")
+        playnite_path = self.txtPlaynitePath.text().strip()
+        only_installed = self.chkPlayniteOnlyInstalled.isChecked()
+
+        # Immediate visual feedback indicating the action started
+        self.btnRunExport.setText("⏳ Exportando Playnite... (aguarde)")
+        self.btnRunExport.setProperty("running", "true")
+        self.btnRunExport.setEnabled(False)
+        self.btnRunExport.style().unpolish(self.btnRunExport)
+        self.btnRunExport.style().polish(self.btnRunExport)
+
+        self.lblExportStatus.setText("⏳ Conectando ao Playnite e extraindo metadados do LiteDB (games.db)...")
+        self.lblExportStatus.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 600; padding: 2px 0;")
+
+        from aesgard.playnite import exportPlayniteLibrary
+
+        self._export_worker = ConfigActionWorker(
+            exportPlayniteLibrary,
+            playnitePath=playnite_path,
+            onlyInstalled=only_installed,
+            timeout=120
+        )
+        self._export_worker.finished.connect(self._onExportPlayniteFinished)
+        self._export_worker.start()
+
+    def _onExportPlayniteFinished(self, res: dict):
+        self.btnRunExport.setProperty("running", "false")
+        self.btnRunExport.setEnabled(True)
+        self.btnRunExport.style().unpolish(self.btnRunExport)
+        self.btnRunExport.style().polish(self.btnRunExport)
+
+        if res.get("success"):
+            count = res.get("count", 0)
+            self.btnRunExport.setText("✅ Re-exportar Biblioteca do Playnite Agora")
+            self.lblExportStatus.setText(f"✅ Sucesso! {count:,} jogos exportados para playnite_games.json.")
+            self.lblExportStatus.setStyleSheet("color: #10b981; font-size: 11px; font-weight: 600; padding: 2px 0;")
+            get_sound_manager().play("snow_crunch")
+
+            # Notify dashboard to refresh
+            if self.dashboard and hasattr(self.dashboard, 'onPlayniteExportFinished'):
+                self.dashboard.onPlayniteExportFinished(count)
+
+            QMessageBox.information(
+                self,
+                "Exportação do Playnite Concluída",
+                f"🎉 Biblioteca do Playnite exportada com sucesso!\n\n"
+                f"• Total de jogos catalogados: {count:,}\n"
+                f"• Arquivo gerado: playnite_games.json\n\n"
+                f"Os jogos do Playnite foram recarregados no Canino Gaming e já estão prontos para sorteio."
+            )
+        else:
+            err = res.get("error", "Erro desconhecido ao exportar a biblioteca.")
+            self.btnRunExport.setText("⚡ Re-exportar Biblioteca do Playnite Agora")
+            self.lblExportStatus.setText(f"❌ Falha: {err}")
+            self.lblExportStatus.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 600; padding: 2px 0;")
+
+            QMessageBox.warning(
+                self,
+                "Falha na Exportação do Playnite",
+                f"Não foi possível exportar a biblioteca do Playnite:\n\n{err}\n\n"
+                f"Certifique-se de que a pasta de instalação do Playnite está correta."
+            )
 
     def onTriggerSyncSources(self):
-        if self.dashboard and hasattr(self.dashboard, 'onSyncSources'):
-            self.dashboard.onSyncSources()
-        else:
-            try:
-                from aesgard.gameutil import scanAllSources
-                from aesgard.database import importContentToDatabase
-                new_content = scanAllSources()
-                importContentToDatabase(new_content)
-                if self.dashboard:
-                    self.dashboard.content = new_content
+        """
+        Triggers full library synchronization with visual click indication
+        and background worker execution.
+        """
+        get_sound_manager().play("click")
+
+        # Immediate visual feedback indicating the action started
+        self.btnDoSync.setText("⏳ Sincronizando Fontes...")
+        self.btnDoSync.setProperty("running", "true")
+        self.btnDoSync.setEnabled(False)
+        self.btnDoSync.style().unpolish(self.btnDoSync)
+        self.btnDoSync.style().polish(self.btnDoSync)
+
+        self.lblMaintenanceStatus.setText("⏳ Escaneando fontes de jogos configuradas (Playnite, Steam, Desktop, eXoDOS)...")
+        self.lblMaintenanceStatus.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 600; padding: 2px 0;")
+
+        def _do_sync():
+            from aesgard.gameutil import scanAllSources
+            from aesgard.database import importContentToDatabase
+            new_items = scanAllSources(self.config)
+            importContentToDatabase(new_items)
+            clean_content = [item[0] if isinstance(item, (tuple, list)) else item for item in new_items]
+            return {"success": True, "count": len(clean_content), "clean_content": clean_content}
+
+        self._sync_worker = ConfigActionWorker(_do_sync)
+        self._sync_worker.finished.connect(self._onSyncSourcesFinished)
+        self._sync_worker.start()
+
+    def _onSyncSourcesFinished(self, res: dict):
+        self.btnDoSync.setProperty("running", "false")
+        self.btnDoSync.setEnabled(True)
+        self.btnDoSync.setText("✅ Sincronizar Fontes")
+        self.btnDoSync.style().unpolish(self.btnDoSync)
+        self.btnDoSync.style().polish(self.btnDoSync)
+
+        if res.get("success"):
+            clean_content = res.get("clean_content", [])
+            count = res.get("count", len(clean_content))
+            self.lblMaintenanceStatus.setText(f"✅ Sincronização concluída! {count:,} jogos cadastrados na biblioteca.")
+            self.lblMaintenanceStatus.setStyleSheet("color: #10b981; font-size: 11px; font-weight: 600; padding: 2px 0;")
+            get_sound_manager().play("snow_crunch")
+
+            if self.dashboard:
+                self.dashboard.content = clean_content
+                if hasattr(self.dashboard, 'refreshStats'):
                     self.dashboard.refreshStats()
+                if hasattr(self.dashboard, 'refreshTable'):
                     self.dashboard.refreshTable()
-                QMessageBox.information(self, "Sincronização", f"Sincronização concluída! {len(new_content)} jogos encontrados.")
-            except Exception as e:
-                QMessageBox.warning(self, "Sincronização", f"Erro ao sincronizar: {e}")
+                if hasattr(self.dashboard, 'refreshGotyTable'):
+                    self.dashboard.refreshGotyTable()
+
+            QMessageBox.information(
+                self,
+                "Sincronização Concluída",
+                f"🎉 Sincronização finalizada com sucesso!\n\n"
+                f"Foram encontrados e catalogados {count:,} jogos."
+            )
+        else:
+            err = res.get("error", "Erro desconhecido ao sincronizar.")
+            self.btnDoSync.setText("🔄 Sincronizar Fontes")
+            self.lblMaintenanceStatus.setText(f"❌ Erro na sincronização: {err}")
+            self.lblMaintenanceStatus.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 600; padding: 2px 0;")
+            QMessageBox.warning(self, "Erro de Sincronização", f"Falha ao sincronizar fontes:\n{err}")
 
     def onTriggerCleanDb(self):
-        if self.dashboard and hasattr(self.dashboard, 'onCleanDatabase'):
-            self.dashboard.onCleanDatabase()
-        else:
-            try:
-                from aesgard.database import getInstalledGamesSet
-                installed = getInstalledGamesSet()
-                if self.dashboard:
+        """
+        Triggers database verification with visual click indication
+        and background worker execution.
+        """
+        get_sound_manager().play("click")
+
+        # Immediate visual feedback indicating the action started
+        self.btnDoClean.setText("⏳ Verificando Banco...")
+        self.btnDoClean.setProperty("running", "true")
+        self.btnDoClean.setEnabled(False)
+        self.btnDoClean.style().unpolish(self.btnDoClean)
+        self.btnDoClean.style().polish(self.btnDoClean)
+
+        self.lblMaintenanceStatus.setText("⏳ Checando integridade do banco e títulos atualmente instalados...")
+        self.lblMaintenanceStatus.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 600; padding: 2px 0;")
+
+        def _do_clean():
+            from aesgard.database import getInstalledGamesSet
+            installed = getInstalledGamesSet()
+            return {"success": True, "count": len(installed)}
+
+        self._clean_worker = ConfigActionWorker(_do_clean)
+        self._clean_worker.finished.connect(self._onCleanDbFinished)
+        self._clean_worker.start()
+
+    def _onCleanDbFinished(self, res: dict):
+        self.btnDoClean.setProperty("running", "false")
+        self.btnDoClean.setEnabled(True)
+        self.btnDoClean.setText("✅ Limpar Banco de Dados")
+        self.btnDoClean.style().unpolish(self.btnDoClean)
+        self.btnDoClean.style().polish(self.btnDoClean)
+
+        if res.get("success"):
+            count = res.get("count", 0)
+            self.lblMaintenanceStatus.setText(f"✅ Verificação concluída! {count:,} jogos instalados confirmados.")
+            self.lblMaintenanceStatus.setStyleSheet("color: #10b981; font-size: 11px; font-weight: 600; padding: 2px 0;")
+            get_sound_manager().play("snow_crunch")
+
+            if self.dashboard:
+                if hasattr(self.dashboard, 'refreshStats'):
                     self.dashboard.refreshStats()
+                if hasattr(self.dashboard, 'refreshTable'):
                     self.dashboard.refreshTable()
-                QMessageBox.information(self, "Limpeza do Banco", f"Verificação concluída! {len(installed)} jogos instalados confirmados.")
-            except Exception as e:
-                QMessageBox.warning(self, "Limpeza do Banco", f"Erro ao verificar banco: {e}")
+
+            QMessageBox.information(
+                self,
+                "Limpeza do Banco",
+                f"Verificação do banco concluída com sucesso!\n\n{count:,} jogos instalados confirmados."
+            )
+        else:
+            err = res.get("error", "Erro ao verificar banco.")
+            self.btnDoClean.setText("🧹 Limpar Banco de Dados")
+            self.lblMaintenanceStatus.setText(f"❌ Erro: {err}")
+            self.lblMaintenanceStatus.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 600; padding: 2px 0;")
+            QMessageBox.warning(self, "Limpeza do Banco", f"Erro ao verificar banco:\n{err}")
 
     def onTriggerBackup(self):
-        res = backup_game_saves()
+        """
+        Triggers save/database backup with visual click indication
+        and background worker execution.
+        """
+        get_sound_manager().play("click")
+
+        # Immediate visual feedback indicating the action started
+        self.btnDoBackup.setText("⏳ Gerando Backup...")
+        self.btnDoBackup.setProperty("running", "true")
+        self.btnDoBackup.setEnabled(False)
+        self.btnDoBackup.style().unpolish(self.btnDoBackup)
+        self.btnDoBackup.style().polish(self.btnDoBackup)
+
+        self.lblMaintenanceStatus.setText("⏳ Compactando banco de dados e saves em arquivo ZIP de segurança...")
+        self.lblMaintenanceStatus.setStyleSheet("color: #f59e0b; font-size: 11px; font-weight: 600; padding: 2px 0;")
+
+        self._backup_worker = ConfigActionWorker(backup_game_saves)
+        self._backup_worker.finished.connect(self._onBackupFinished)
+        self._backup_worker.start()
+
+    def _onBackupFinished(self, res: dict):
+        self.btnDoBackup.setProperty("running", "false")
+        self.btnDoBackup.setEnabled(True)
+        self.btnDoBackup.setText("✅ Fazer Backup de Saves e Banco")
+        self.btnDoBackup.style().unpolish(self.btnDoBackup)
+        self.btnDoBackup.style().polish(self.btnDoBackup)
+
         if res.get("success"):
-            QMessageBox.information(self, "Backup Concluído", f"Backup de segurança gerado com sucesso em:\n{res.get('archive_path')}")
+            archive_path = res.get("archive_path", "")
+            self.lblMaintenanceStatus.setText(f"✅ Backup concluído! Arquivo gerado.")
+            self.lblMaintenanceStatus.setStyleSheet("color: #10b981; font-size: 11px; font-weight: 600; padding: 2px 0;")
+            get_sound_manager().play("snow_crunch")
+
+            QMessageBox.information(
+                self,
+                "Backup Concluído",
+                f"Backup de segurança gerado com sucesso em:\n{archive_path}"
+            )
         else:
-            QMessageBox.warning(self, "Aviso", f"Não foi possível concluir o backup: {res.get('error')}")
+            err = res.get("error", "Não foi possível concluir o backup.")
+            self.btnDoBackup.setText("💾 Fazer Backup de Saves e Banco")
+            self.lblMaintenanceStatus.setText(f"❌ Falha no backup: {err}")
+            self.lblMaintenanceStatus.setStyleSheet("color: #ef4444; font-size: 11px; font-weight: 600; padding: 2px 0;")
+            QMessageBox.warning(self, "Falha no Backup", f"Não foi possível concluir o backup:\n{err}")
+

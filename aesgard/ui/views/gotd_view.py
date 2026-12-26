@@ -43,9 +43,9 @@ class GotdView(QWidget):
 
         # Header tag
         tagRow = QHBoxLayout()
-        tagLabel = QLabel("❄️ INSTINTO SELVAGEM • RECOMENDAÇÃO DO DIA (INSTALADO NO PC)")
+        tagLabel = QLabel("❄️ INSTINTO SELVAGEM • JOGO DO DIA")
         tagLabel.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
-        tagLabel.setStyleSheet("color: #38bdf8; letter-spacing: 1px;")
+        tagLabel.setStyleSheet("color: #38bdf8; letter-spacing: 0.8px;")
         tagRow.addWidget(tagLabel)
         tagRow.addStretch()
 

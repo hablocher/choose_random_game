@@ -78,39 +78,131 @@ def loadPlayniteGames(playnitePath, onlyInstalled=True, exportJsonPath=None):
 
     # 2. If no games loaded, attempt auto-export from Playnite LiteDB
     if not games and playnitePath:
-        db_path = os.path.join(playnitePath, "library", "games.db")
-        dll_path = os.path.join(playnitePath, "LiteDB.dll")
-        script_path = os.path.join(project_dir, "export_playnite_library.ps1")
-        if os.path.exists(db_path) and os.path.exists(dll_path) and os.path.exists(script_path):
+        target_json = os.path.join(project_dir, "playnite_games.json")
+        res = exportPlayniteLibrary(playnitePath=playnitePath, outputFile=target_json, onlyInstalled=onlyInstalled)
+        if res.get("success") and os.path.exists(target_json):
             try:
-                import subprocess
-                target_json = os.path.join(project_dir, "playnite_games.json")
-                logger.info(f"Triggering automatic Playnite library export via {script_path}...")
-                cmd = [
-                    "powershell", "-ExecutionPolicy", "Bypass", "-File", script_path,
-                    "-PlaynitePath", playnitePath,
-                    "-OutputFile", target_json
-                ]
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-                if os.path.exists(target_json):
-                    with open(target_json, "r", encoding="utf-8-sig") as f:
-                        data = json.load(f)
-                        for item in data:
-                            is_installed = item.get("IsInstalled", item.get("is_installed", True))
-                            if onlyInstalled and not is_installed:
-                                continue
-                            games.append({
-                                "id": item.get("Id", item.get("id", "")),
-                                "name": item.get("Name", item.get("name", "Unknown")),
-                                "cover": item.get("CoverImage", item.get("cover", "")),
-                                "icon": item.get("Icon", item.get("icon", "")),
-                                "is_installed": is_installed,
-                            })
-                        logger.info(f"Auto-export loaded {len(games)} installed games from Playnite.")
+                with open(target_json, "r", encoding="utf-8-sig") as f:
+                    data = json.load(f)
+                    for item in data:
+                        is_installed = item.get("IsInstalled", item.get("is_installed", True))
+                        if onlyInstalled and not is_installed:
+                            continue
+                        games.append({
+                            "id": item.get("Id", item.get("id", "")),
+                            "name": item.get("Name", item.get("name", "Unknown")),
+                            "cover": item.get("CoverImage", item.get("cover", "")),
+                            "icon": item.get("Icon", item.get("icon", "")),
+                            "is_installed": is_installed,
+                            "platform": item.get("Platform", item.get("platform", "")),
+                            "source": item.get("Source", item.get("source", "Playnite")),
+                        })
+                    logger.info(f"Auto-export loaded {len(games)} games from Playnite.")
             except Exception as se:
-                logger.warning(f"Auto-export from Playnite LiteDB failed: {se}")
+                logger.warning(f"Failed to read auto-exported Playnite JSON: {se}")
 
     return games
+
+def exportPlayniteLibrary(playnitePath=None, outputFile=None, onlyInstalled=False, timeout=120) -> dict:
+    """
+    Executes the Playnite library export via export_playnite_library.ps1.
+    Reads LiteDB database (games.db) and generates playnite_games.json.
+    
+    Returns:
+        dict: {'success': bool, 'count': int, 'file': str, 'error': str, 'message': str}
+    """
+    project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    target_path = playnitePath or getDefaultPlaynitePath()
+
+    if not target_path or not os.path.isdir(target_path):
+        return {
+            "success": False,
+            "error": f"Pasta do Playnite não encontrada: '{target_path}'. Configure o caminho correto nas configurações.",
+            "count": 0
+        }
+
+    db_path = os.path.join(target_path, "library", "games.db")
+    dll_path = os.path.join(target_path, "LiteDB.dll")
+    script_path = os.path.join(project_dir, "export_playnite_library.ps1")
+
+    if not os.path.isfile(db_path):
+        return {
+            "success": False,
+            "error": f"Banco de dados do Playnite (games.db) não encontrado em:\n{db_path}",
+            "count": 0
+        }
+    if not os.path.isfile(dll_path):
+        return {
+            "success": False,
+            "error": f"LiteDB.dll não encontrado em:\n{dll_path}",
+            "count": 0
+        }
+    if not os.path.isfile(script_path):
+        return {
+            "success": False,
+            "error": f"Script de exportação não encontrado em:\n{script_path}",
+            "count": 0
+        }
+
+    target_json = outputFile or os.path.join(project_dir, "playnite_games.json")
+
+    cmd = [
+        "powershell", "-ExecutionPolicy", "Bypass", "-File", script_path,
+        "-PlaynitePath", target_path,
+        "-OutputFile", target_json
+    ]
+    if onlyInstalled:
+        cmd.append("-OnlyInstalled")
+
+    logger.info(f"Iniciando exportação da biblioteca Playnite via PowerShell: {cmd}")
+    try:
+        import subprocess
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            errors="replace"
+        )
+        stdout = res.stdout or ""
+        stderr = res.stderr or ""
+        logger.info(f"Playnite export process finished. Return code: {res.returncode}")
+        if stdout:
+            logger.debug(f"Playnite export stdout:\n{stdout.strip()}")
+        if stderr:
+            logger.warning(f"Playnite export stderr:\n{stderr.strip()}")
+
+        if os.path.isfile(target_json) and os.path.getsize(target_json) > 10:
+            with open(target_json, "r", encoding="utf-8-sig", errors="ignore") as f:
+                data = json.load(f)
+                count = len(data) if isinstance(data, list) else 0
+
+            return {
+                "success": True,
+                "count": count,
+                "file": target_json,
+                "message": f"Sucesso! {count:,} jogos foram exportados para '{os.path.basename(target_json)}'."
+            }
+        else:
+            err_msg = stderr.strip() or stdout.strip() or "Arquivo playnite_games.json não foi gerado ou está vazio."
+            return {
+                "success": False,
+                "error": f"Erro durante a exportação: {err_msg}",
+                "count": 0
+            }
+    except subprocess.TimeoutExpired:
+        return {
+            "success": False,
+            "error": f"A exportação excedeu o tempo limite de {timeout} segundos. O Playnite pode estar em uso ou demorou para responder.",
+            "count": 0
+        }
+    except Exception as e:
+        logger.exception("Exceção ao executar script de exportação do Playnite")
+        return {
+            "success": False,
+            "error": str(e),
+            "count": 0
+        }
 
 loadPlayniteLibrary = loadPlayniteGames
 
@@ -142,15 +234,33 @@ def launchPlayniteGame(gameId, uriPrefix="playnite://playnite/start/"):
             logger.error(f"Fallback launch failed: {we}")
             return False
 
-def installPlayniteGame(gameId: str) -> bool:
-    """Prompts Playnite to install the game via playnite://playnite/install/<id>."""
-    uri = f"playnite://playnite/install/{gameId}"
+def installPlayniteGame(gameId: str, playnitePath: str = None, uriPrefix: str = "playnite://playnite/start/") -> bool:
+    """
+    Prompts Playnite to install the game via playnite://playnite/start/<id>.
+    In Playnite, triggering 'start' for an uninstalled game automatically delegates
+    to the installation handler (opening the store launcher such as Epic, Amazon, Steam, GOG, etc.).
+    Note: 'playnite://playnite/install/<id>' is not a valid Playnite URI command and causes
+    Playnite to drop the request with 'Unknown URI command install'.
+    """
+    base_prefix = uriPrefix.rstrip('/') if uriPrefix else "playnite://playnite/start"
+    uri = f"{base_prefix}/{gameId}"
     logger.info(f"Triggering Playnite install for ID {gameId} via {uri}")
     try:
         os.startfile(uri)
         return True
     except Exception as e:
-        logger.error(f"Error triggering Playnite install: {e}")
+        logger.error(f"Error triggering Playnite install via URI: {e}")
+        # Fallback to direct Playnite CLI execution
+        target_path = playnitePath or getDefaultPlaynitePath()
+        if target_path:
+            exe_path = os.path.join(target_path, "Playnite.DesktopApp.exe")
+            if os.path.isfile(exe_path):
+                try:
+                    import subprocess
+                    subprocess.Popen([exe_path, "--start", gameId])
+                    return True
+                except Exception as pe:
+                    logger.error(f"Error starting Playnite executable directly: {pe}")
         try:
             import webbrowser
             webbrowser.open(uri)

@@ -40,11 +40,29 @@ def _getPlayniteMetaCache():
     return _PLAYNITE_META_CACHE
 
 
-def formatDisplayName(rawName: str) -> str:
-    """Generates a clean, human-readable display title from raw game entry."""
+def _normalize_raw_game(rawName) -> str:
+    """Safely extracts the clean string identifier from rawName, tuple, or stringified tuple."""
     if not rawName:
         return ""
-    name = str(rawName)
+    if isinstance(rawName, (tuple, list)):
+        rawName = rawName[0] if len(rawName) > 0 else ""
+    name_str = str(rawName).strip()
+    if name_str.startswith("(") and name_str.endswith(")") and (", " in name_str or "'," in name_str or "\"," in name_str):
+        try:
+            import ast
+            parsed = ast.literal_eval(name_str)
+            if isinstance(parsed, (tuple, list)) and len(parsed) > 0:
+                name_str = str(parsed[0]).strip()
+        except Exception:
+            pass
+    return name_str
+
+
+def formatDisplayName(rawName) -> str:
+    """Generates a clean, human-readable display title from raw game entry."""
+    name = _normalize_raw_game(rawName)
+    if not name:
+        return ""
     if name.startswith("playnite:"):
         parts = name.split(":")
         if len(parts) >= 2:
@@ -77,9 +95,9 @@ def formatDisplayName(rawName: str) -> str:
     return name
 
 
-def detectPlatform(rawName: str) -> str:
+def detectPlatform(rawName) -> str:
     """Detects the platform/source of a game entry with emulator and store awareness."""
-    name_str = str(rawName)
+    name_str = _normalize_raw_game(rawName)
     if name_str.startswith("playnite:"):
         parts = name_str.split(":")
         if len(parts) >= 3:

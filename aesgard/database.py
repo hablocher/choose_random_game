@@ -210,6 +210,12 @@ def findGameInfo(choosedGame):
     Returns the row dictionary/tuple or None:
     (id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed)
     """
+    if not choosedGame:
+        return None
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
+    if not choosedGame:
+        return None
     ph = _get_placeholder()
     sql = f"SELECT id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed FROM {TABLE_NAME} WHERE gameName = {ph}"
     conn = None
@@ -261,6 +267,8 @@ def insertGameInfo(choosedGame):
 
 def setFinished(choosedGame, finished=1):
     """Sets the finished (completed) flag for a game."""
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
     ph = _get_placeholder()
     sql = f"UPDATE {TABLE_NAME} SET finished = {ph} WHERE gameName = {ph}"
     conn = None
@@ -283,6 +291,8 @@ def setFinished(choosedGame, finished=1):
 
 def setFavorite(choosedGame, favorite=1):
     """Sets the favorite flag for a game."""
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
     ph = _get_placeholder()
     sql = f"UPDATE {TABLE_NAME} SET favorite = {ph} WHERE gameName = {ph}"
     conn = None
@@ -476,15 +486,16 @@ def findGamesInfoBatch(gameNames):
     """
     if not gameNames:
         return {}
+    clean_names = [g[0] if isinstance(g, (tuple, list)) else g for g in gameNames]
     ph = _get_placeholder()
-    placeholders = ",".join([ph] * len(gameNames))
+    placeholders = ",".join([ph] * len(clean_names))
     sql = f"SELECT id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed FROM {TABLE_NAME} WHERE gameName IN ({placeholders})"
     conn = None
     results = {}
     try:
         conn = opencon()
         cursor = conn.cursor()
-        cursor.execute(sql, tuple(gameNames))
+        cursor.execute(sql, tuple(clean_names))
         for row in cursor.fetchall():
             results[row[1]] = row
         cursor.close()
