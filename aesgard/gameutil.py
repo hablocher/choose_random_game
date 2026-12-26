@@ -596,6 +596,30 @@ def executeGame(choosedGame, steamOwnedGames=None):
     try:
         insertGameInfo(choosedGame)
 
+        # Snapshot visible windows before launch so we can gently focus the new game window
+        focus_timeout = getattr(__CONFIG__, 'gameFocusTimeoutSeconds', 20)
+        before_hwnds = set()
+        if focus_timeout and focus_timeout > 0:
+            try:
+                from aesgard.window_focus import snapshot_existing_windows
+                before_hwnds = snapshot_existing_windows()
+            except Exception as fe:
+                logger.debug(f"[FOCUS] Snapshot skipped: {fe}")
+
+        def _watch_focus():
+            if not focus_timeout or focus_timeout <= 0:
+                return
+            try:
+                from aesgard.ui import formatDisplayName
+                from aesgard.window_focus import bring_new_game_window_to_front
+                bring_new_game_window_to_front(
+                    formatDisplayName(choosedGame),
+                    before_hwnds=before_hwnds,
+                    timeout_seconds=focus_timeout,
+                )
+            except Exception as fe:
+                logger.warning(f"[FOCUS] Could not start focus watcher: {fe}")
+
         # 1. Playnite Game
         if choosedGame.startswith(PLAYNITE_PREFIX):
             parts = choosedGame.split(":")
@@ -603,6 +627,7 @@ def executeGame(choosedGame, steamOwnedGames=None):
             game_name = ":".join(parts[1:-1]).strip() if len(parts) >= 3 else ""
             uriPrefix = getattr(__CONFIG__, 'playniteUriPrefix', 'playnite://playnite/start/')
             if launchPlayniteGame(game_id, uriPrefix=uriPrefix, gameName=game_name or None):
+                _watch_focus()
                 return True
 
         # 2. eXoDOS Game
@@ -613,6 +638,7 @@ def executeGame(choosedGame, steamOwnedGames=None):
                 metadataFolder=getattr(__CONFIG__, 'EXODOSMetadataFolder', '!dos'),
                 installBat=getattr(__CONFIG__, 'EXODOSInstallBat', 'install.bat')
             ):
+                _watch_focus()
                 return True
 
         # 3. Shortcut Link (.lnk, .url)
@@ -620,18 +646,22 @@ def executeGame(choosedGame, steamOwnedGames=None):
             target = findClientURL(choosedGame, __CONFIG__.otherClients, __CONFIG__.shortcutExt)
             if target:
                 os.startfile(target)
+                _watch_focus()
                 return True
 
         # 4. Launcher inside folder
         if findLauncherAndStart(choosedGame, __CONFIG__.launcherPrefixes, __CONFIG__.shortcutExt):
+            _watch_focus()
             return True
 
         # 5. DOSBox Game
         if openDOSBOX(choosedGame, __CONFIG__.DOSBOXLocation, __CONFIG__.DOSBOXExecutable, __CONFIG__.DOSBOXParameters):
+            _watch_focus()
             return True
 
         # 6. Executable Match
         if executeEXE(choosedGame):
+            _watch_focus()
             return True
 
         # 7. Fallback to opening folder
