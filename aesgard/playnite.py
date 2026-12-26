@@ -218,10 +218,13 @@ def formatPlayniteEntries(games, includeInstalledFlag=False):
             entries.append(entry)
     return entries
 
-def launchPlayniteGame(gameId, uriPrefix="playnite://playnite/start/"):
+def launchPlayniteGame(gameId, uriPrefix="playnite://playnite/start/", gameName=None):
     """Launches a game via Playnite URI protocol."""
     uri = f"{uriPrefix.rstrip('/')}/{gameId}"
-    logger.info(f"Launching Playnite game ID {gameId} via {uri}")
+    if gameName:
+        logger.info(f"Launching Playnite game '{gameName}' (ID {gameId}) via {uri}")
+    else:
+        logger.info(f"Launching Playnite game ID {gameId} via {uri}")
     try:
         os.startfile(uri)
         return True

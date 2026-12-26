@@ -126,6 +126,46 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(resolveGameFolder(os.getcwd()), os.getcwd())
         self.assertEqual(resolveGameFolder("Z:/__nonexistent_dir__"), "")
 
+    def test_preindexed_matcher_and_halls(self):
+        from unittest.mock import patch
+        from aesgard.goty import buildLibraryMatchIndex, matchGameInIndex
+        from aesgard.metacritic import initMetacriticDatabase, getAllMetacriticGames
+        from aesgard.gamesranked import syncGamesRankedFromWeb, getAllGamesRanked
+        from aesgard.ranking_halls import sync_hall_from_web, get_hall_games
+
+        lib = [
+            "d:/jogos/hollow knight",
+            "playnite:Hollow Knight:abc-1",
+            "playnite:Baldur's Gate 3:abc-2",
+        ]
+        idx = buildLibraryMatchIndex(lib)
+        ok, entry = matchGameInIndex("Hollow Knight", idx)
+        self.assertTrue(ok)
+        self.assertEqual(entry, "playnite:Hollow Knight:abc-1")
+
+        with tempfile.TemporaryDirectory(prefix="crg_hall_") as td:
+            conn = sqlite3.connect(os.path.join(td, "test.db"))
+            initMetacriticDatabase(conn, lib)
+            inst_mc = getAllMetacriticGames(conn, only_installed=True)
+            self.assertGreaterEqual(len(inst_mc), 2)
+
+            with patch("aesgard.gamesranked.fetchGamesRankedFromWeb", return_value=[
+                {"rank": 1, "title": "Baldur's Gate 3", "developer": "Larian", "genre": "RPG", "score": 97.1, "rating": "96%", "platforms": "Steam"}
+            ]):
+                res = syncGamesRankedFromWeb(conn, lib)
+                self.assertTrue(res["success"])
+                self.assertEqual(res["installed"], 1)
+                self.assertEqual(len(getAllGamesRanked(conn, only_installed=True)), 1)
+
+            with patch("aesgard.ranking_halls.fetch_opencritic_year", return_value=[
+                {"year": 2024, "rank": 1, "title": "Hollow Knight", "score": "90", "extra": "OpenCritic"}
+            ]):
+                r_oc = sync_hall_from_web(conn, "opencritic", 2024, lib)
+                self.assertTrue(r_oc["success"])
+                self.assertEqual(r_oc["installed"], 1)
+                self.assertEqual(len(get_hall_games(conn, "opencritic", year=2024, only_installed=True)), 1)
+            conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

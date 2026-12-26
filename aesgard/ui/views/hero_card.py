@@ -33,7 +33,6 @@ from aesgard.hltb import (
     clean_title_for_hltb, get_all_cached_durations, preload_hltb_cache
 )
 from aesgard.web_overlay import update_overlay_game
-from aesgard.wheel_dialog import WheelOfFortuneDialog
 from aesgard.card_generator import generate_live_card
 from aesgard.sound import get_sound_manager
 from aesgard.vibe import filter_games_by_vibe, generate_curator_pitch
@@ -948,26 +947,6 @@ class HeroCardWidget(QFrame):
     def onRecordCurrentHeroLive(self):
         if hasattr(self.dashboard, 'liveHistoryView'):
             self.dashboard.liveHistoryView.onRecordCurrentHeroLive()
-
-    def onOpenWheelOfFortune(self):
-        wheel_panel = getattr(self.dashboard, 'wheel_panel', None)
-        if wheel_panel is not None:
-            if hasattr(self.dashboard, 'switchView'):
-                self.dashboard.switchView(0)
-            wheel_panel.start_spin()
-            return
-        pool = getattr(self.dashboard, 'content', [])
-        cands_count = min(12, len(pool))
-        cands = random.sample(pool, cands_count) if len(pool) >= cands_count else pool
-        dlg = WheelOfFortuneDialog(cands, self)
-        if dlg.exec():
-            winner = dlg.get_winner()
-            if winner:
-                self.updateHeroDisplay(winner)
-                if hasattr(self.dashboard, 'stack'):
-                    self.dashboard.stack.setCurrentIndex(0)
-                if hasattr(self.dashboard, 'btnNavMain'):
-                    self.dashboard.btnNavMain.setChecked(True)
 
     def onGenerateSocialCard(self):
         choice = getattr(self.dashboard, 'currentChoice', None)

@@ -18,7 +18,6 @@ _HLTB_MEMORY_CACHE: Dict[str, Dict] = {}
 _HLTB_INITIALIZED = False
 _HLTB_CACHE_LOADED = False
 _HLTB_REMOTE_DISABLED = False
-_HLTB_REMOTE_DISABLED_REASON = ""
 
 # Curated seed durations (title -> (game_name, main_story, main_extra, completionist))
 # Provides instantaneous, accurate duration filters (< 5h, 5-15h, > 25h) out of the box
@@ -341,7 +340,7 @@ def fetch_hltb_data(title: str, timeout: float = 4.0) -> Dict:
             "not_found": True
         }
 
-    global _HLTB_REMOTE_DISABLED, _HLTB_REMOTE_DISABLED_REASON
+    global _HLTB_REMOTE_DISABLED
     not_found_data = {
         "game_name": clean,
         "main_story": 0.0,
@@ -382,7 +381,6 @@ def fetch_hltb_data(title: str, timeout: float = 4.0) -> Dict:
         err_msg = str(err)
         if "Expecting value" in err_msg or "JSONDecodeError" in type(err).__name__:
             _HLTB_REMOTE_DISABLED = True
-            _HLTB_REMOTE_DISABLED_REASON = err_msg
             logger.warning(
                 "HLTB online indisponível (endpoint retornou resposta inválida). "
                 "Buscas remotas desativadas nesta sessão; usando apenas o cache local."
