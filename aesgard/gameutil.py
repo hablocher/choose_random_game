@@ -153,21 +153,33 @@ def openDOSBOX(choosedGame, DOSBOXLocation, DOSBOXExecutable, DOSBOXParameters):
             return True
     return False
 
+_GENERIC_EXODOS_BAT_STEMS = {
+    "run", "start", "play", "setup", "config", "configure",
+    "dosbox", "install", "uninstall", "manual", "extras",
+    "launcher", "menu", "autoexec", "go", "boot", "reset",
+    "exception", "alt", "alt1", "alt2", "network", "multi",
+}
+
 def geteXoDOSGameDetails(gamePath, installBat=None):
-    """Finds the main .bat launcher and full title for an eXoDOS game."""
+    """Finds the main .bat launcher and best human-readable title for an eXoDOS game."""
+    folder_name = os.path.basename(str(gamePath).rstrip("/\\"))
     if not os.path.isdir(gamePath):
-        return None, os.path.basename(gamePath)
-    
+        return None, folder_name
+
     installBat = (installBat or getattr(__CONFIG__, 'EXODOSInstallBat', 'install.bat')).lower()
     try:
-        files = os.listdir(gamePath)
-        for f in files:
-            if f.lower().endswith('.bat') and f.lower() != installBat:
-                clean_name = os.path.splitext(f)[0]
-                return f, clean_name
+        files = [f for f in os.listdir(gamePath) if f.lower().endswith('.bat') and f.lower() != installBat]
+        # Prefer a descriptive game-named .bat over generic scripts like run.bat / setup.bat
+        descriptive = [f for f in files if os.path.splitext(f)[0].strip().lower() not in _GENERIC_EXODOS_BAT_STEMS]
+        if descriptive:
+            chosen = descriptive[0]
+            return chosen, os.path.splitext(chosen)[0]
+        if files:
+            # Keep the .bat for launching, but fall back to folder name rather than "run"
+            return files[0], folder_name
     except Exception:
         pass
-    return None, os.path.basename(gamePath)
+    return None, folder_name
 
 def findeXoDOSGame(choosedGame, EXODOSLocation, metadataFolder=None, installBat=None):
     """Launches an eXoDOS game bat file."""
@@ -610,12 +622,20 @@ def executeGame(choosedGame, steamOwnedGames=None):
             if not focus_timeout or focus_timeout <= 0:
                 return
             try:
+                import ctypes
                 from aesgard.ui import formatDisplayName
                 from aesgard.window_focus import bring_new_game_window_to_front
+                return_hwnd = None
+                try:
+                    fg = ctypes.windll.user32.GetForegroundWindow()
+                    return_hwnd = int(fg) if fg else None
+                except Exception:
+                    pass
                 bring_new_game_window_to_front(
                     formatDisplayName(choosedGame),
                     before_hwnds=before_hwnds,
                     timeout_seconds=focus_timeout,
+                    return_to_hwnd=return_hwnd,
                 )
             except Exception as fe:
                 logger.warning(f"[FOCUS] Could not start focus watcher: {fe}")

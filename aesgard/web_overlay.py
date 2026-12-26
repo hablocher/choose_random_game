@@ -50,14 +50,15 @@ _SERVER_INSTANCE: Optional[HTTPServer] = None
 _SERVER_THREAD: Optional[threading.Thread] = None
 
 def update_overlay_game(title: str, platform: str = "Retro", hltb_text: str = "", cover_pixmap=None, platform_color: str = "#38bdf8", status: str = "🐺 PRESA SORTEADA", steam_score: str = ""):
-    """Updates the active game state for the OBS overlay."""
-    _OVERLAY_STATE["title"] = title
-    _OVERLAY_STATE["platform"] = platform
+    """Updates the active game state for the OBS overlay (sanitized for stream privacy)."""
+    from aesgard.privacy import redact_sensitive_text
+    _OVERLAY_STATE["title"] = redact_sensitive_text(title, redact_paths=True)
+    _OVERLAY_STATE["platform"] = redact_sensitive_text(platform, redact_paths=True)
     _OVERLAY_STATE["platform_color"] = platform_color
-    _OVERLAY_STATE["hltb"] = hltb_text
-    _OVERLAY_STATE["status"] = status
+    _OVERLAY_STATE["hltb"] = redact_sensitive_text(hltb_text, redact_paths=True)
+    _OVERLAY_STATE["status"] = redact_sensitive_text(status, redact_paths=True)
     if steam_score:
-        _OVERLAY_STATE["steam_score"] = steam_score
+        _OVERLAY_STATE["steam_score"] = redact_sensitive_text(steam_score, redact_paths=True)
     
     if cover_pixmap is not None:
         try:
@@ -79,8 +80,9 @@ def update_overlay_timer(timer_str: str, is_playing: bool = True):
         _OVERLAY_STATE["status"] = "🐺 EM CAÇADA NA LIVE"
 
 def update_overlay_channel(channel_handle: str):
-    """Updates the channel name/handle shown on the overlay."""
-    _OVERLAY_STATE["channel_handle"] = channel_handle or "@CaninoBranco"
+    """Updates the channel name/handle shown on the overlay (sanitized)."""
+    from aesgard.privacy import redact_sensitive_text
+    _OVERLAY_STATE["channel_handle"] = redact_sensitive_text(channel_handle or "@CaninoBranco", redact_paths=True)
 
 def update_overlay_challenge(title: str = "", desc: str = "", icon: str = "🐺"):
     """Updates the active live challenge shown on the OBS overlay."""

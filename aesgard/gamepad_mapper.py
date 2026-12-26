@@ -365,3 +365,52 @@ def get_gamepad_mapper() -> GamepadMapper:
     if _MAPPER_INSTANCE is None:
         _MAPPER_INSTANCE = GamepadMapper()
     return _MAPPER_INSTANCE
+
+
+_GAME_PROFILES_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "gamepad_profiles.json"
+)
+
+
+def _normalize_game_profile_key(game_entry: str) -> str:
+    return (game_entry or "").strip().lower()
+
+
+def load_profile_for_game(game_entry: str) -> Optional[Dict[str, str]]:
+    """Loads a saved per-game gamepad button mapping override, if any."""
+    key = _normalize_game_profile_key(game_entry)
+    if not key or not os.path.isfile(_GAME_PROFILES_PATH):
+        return None
+    try:
+        with open(_GAME_PROFILES_PATH, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, dict) and isinstance(data.get(key), dict):
+            return {str(k): str(v).upper() for k, v in data[key].items()}
+    except Exception as exc:
+        logger.debug(f"[GAMEPAD] Failed loading per-game profile: {exc}")
+    return None
+
+
+def save_profile_for_game(game_entry: str, button_map: Dict[str, str]) -> bool:
+    """Saves a per-game gamepad button mapping override to gamepad_profiles.json."""
+    key = _normalize_game_profile_key(game_entry)
+    if not key:
+        return False
+    data: Dict[str, dict] = {}
+    if os.path.isfile(_GAME_PROFILES_PATH):
+        try:
+            with open(_GAME_PROFILES_PATH, "r", encoding="utf-8") as f:
+                loaded = json.load(f)
+                if isinstance(loaded, dict):
+                    data = loaded
+        except Exception:
+            data = {}
+    data[key] = {str(k): str(v).upper() for k, v in button_map.items()}
+    try:
+        with open(_GAME_PROFILES_PATH, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        return True
+    except Exception as exc:
+        logger.warning(f"[GAMEPAD] Failed saving per-game profile: {exc}")
+        return False

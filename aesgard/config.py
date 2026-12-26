@@ -77,6 +77,8 @@ class Config:
         self.EXODOSInstallBat        = self.config.get('EXODOS', 'installBat', fallback='install.bat')
         self.EXODOSOnlyInstalled     = self.config.getboolean('EXODOS', 'onlyInstalled', fallback=True)
         self.exodosPrefix            = self.config.get('EXODOS', 'exodosPrefix', fallback='exodos:')
+        self.launchboxCoversEnabled  = self.config.getboolean('EXODOS', 'launchboxCoversEnabled', fallback=True)
+        self.launchboxRoot           = self.config.get('EXODOS', 'launchboxRoot', fallback='')
 
         # -------------------------------------------------------------
         # [PLAYNITE] Integration (Unifies Steam, GOG, Epic, etc.)
@@ -139,12 +141,22 @@ class Config:
         self.heroEffectParticles           = self.config.getboolean('THEME', 'heroEffectParticles', fallback=True)
         self.heroEffectPulseRing           = self.config.getboolean('THEME', 'heroEffectPulseRing', fallback=True)
         self.heroEffectPawTrail            = self.config.getboolean('THEME', 'heroEffectPawTrail', fallback=False)
+        self.wolf3dDetail                  = max(1, min(3, self.config.getint('THEME', 'wolf3dDetail', fallback=2)))
 
         # -------------------------------------------------------------
         # [GAMEPAD] Native Joystick-to-Keyboard Mapper for DOSBox/eXoDOS
         # -------------------------------------------------------------
         self.gamepadAutoEnable             = self.config.getboolean('GAMEPAD', 'autoEnable', fallback=True)
         self.gamepadDeadzone               = max(0.10, min(0.80, self.config.getfloat('GAMEPAD', 'deadzone', fallback=0.35)))
+
+        # -------------------------------------------------------------
+        # [HOTKEYS] Configurable Global App Hotkeys & Starting Soon
+        # -------------------------------------------------------------
+        self.hotkeyStartingSoon            = self.config.get('HOTKEYS', 'startingSoon', fallback='F9')
+        self.hotkeyCurtain                 = self.config.get('HOTKEYS', 'curtain', fallback='F10')
+        self.hotkeyFullscreen              = self.config.get('HOTKEYS', 'fullscreen', fallback='F11')
+        self.hotkeySpin                    = self.config.get('HOTKEYS', 'spin', fallback='Space')
+        self.startingSoonMinutes           = max(1, min(60, self.config.getint('STREAMER', 'startingSoonMinutes', fallback=5)))
 
     def save_theme_setting(self, background_path: str = None, opacity: float = None, theme_sounds: bool = None):
         """Saves updated background image, opacity, and sound theme to choose_random_game.ini."""

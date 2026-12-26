@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import (
     QLabel, QPushButton, QComboBox, QMessageBox, QInputDialog, QLineEdit
 )
 from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF, pyqtSignal
-from PyQt6.QtGui import QFont, QPixmap, QImage, QColor, QPainter, QPen, QLinearGradient, QRadialGradient, QBrush
+from PyQt6.QtGui import QFont, QPixmap, QImage, QColor, QPainter, QPen, QLinearGradient, QRadialGradient, QBrush, QPolygonF
 
 from aesgard.gameutil import (
     executeGame, installGame, openGameFolder, findGameIcon, chooseGame,
@@ -44,6 +44,44 @@ from aesgard.achievements import unlock_achievement
 from aesgard.backup import backup_game_saves
 
 logger = logging.getLogger(__name__)
+
+
+class HeroCubeSpinnerWidget(QWidget):
+    """3D rotating biting Arctic wolf displayed over the cover while Presa Sorteada is rolling."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._angle = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(25)  # smooth ~40 FPS
+        self._timer.timeout.connect(self._step)
+        self.hide()
+
+    def start(self):
+        self.raise_()
+        self.show()
+        self._timer.start()
+
+    def stop(self):
+        self._timer.stop()
+        self.hide()
+
+    def _step(self):
+        self._angle = (self._angle + 0.11) % (2.0 * math.pi)
+        self.update()
+
+    def paintEvent(self, event):
+        from aesgard.wheel_dialog import draw_3d_wolf
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        cx, cy = w / 2.0, h / 2.0 + 4.0
+
+        # Translucent dark veil so the 3D wolf pops cleanly over the cover
+        painter.fillRect(self.rect(), QColor(5, 11, 20, 185))
+        scale = min(w, h) * 0.34
+        draw_3d_wolf(painter, cx, cy, scale, self._angle)
+        painter.end()
 
 
 class HeroRevealEffectWidget(QWidget):
@@ -256,8 +294,8 @@ class HeroCardWidget(QFrame):
         self.imageLabel = QLabel()
         self.imageLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         cfg = getattr(self.dashboard, 'config', None)
-        cover_w = getattr(cfg, 'uiCoverWidth', 150) if cfg else 150
-        cover_h = getattr(cfg, 'uiCoverHeight', 150) if cfg else 150
+        cover_w = max(240, int(getattr(cfg, 'uiCoverWidth', 160) if cfg else 160))
+        cover_h = max(240, int(getattr(cfg, 'uiCoverHeight', 160) if cfg else 160))
         self.imageLabel.setFixedSize(cover_w, cover_h)
         imgLayout.addWidget(self.imageLabel, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(imgFrame, 0, Qt.AlignmentFlag.AlignCenter)
@@ -265,6 +303,10 @@ class HeroCardWidget(QFrame):
         # Overlay widget for combinable reveal effects (shimmer, particles, pulse ring, paw trail)
         self.revealOverlay = HeroRevealEffectWidget(imgFrame)
         self.revealOverlay.setGeometry(0, 0, cover_w + 8, cover_h + 8)
+
+        # 3D spinning cube overlay shown while rolling Presa Sorteada
+        self.cubeSpinner = HeroCubeSpinnerWidget(imgFrame)
+        self.cubeSpinner.setGeometry(0, 0, cover_w + 8, cover_h + 8)
 
         # Title + Badges + Meta Stats
         self.gameTitleLabel = QLabel("Nome do Jogo")
@@ -456,6 +498,7 @@ class HeroCardWidget(QFrame):
             "🕹️ Vibe: Retrô",
             "🧠 Vibe: Estratégia"
         ])
+        self.comboRerollFilter.setCurrentText("Apenas Instalados")
         self.comboRerollFilter.setMinimumHeight(32)
         fc.addWidget(self.comboRerollFilter)
 
@@ -545,6 +588,65 @@ class HeroCardWidget(QFrame):
         liveGrid.addWidget(self.btnLiveChallenge, 1, 1)
         liveGrid.addWidget(self.btnMysteryMode, 2, 0)
         liveGrid.addWidget(self.btnBackupSave, 2, 1)
+
+        # Consolidated new live tools (moved out of the cramped header toolbar)
+        btnNightChallenge = QPushButton("🎯 Bounty / Desafio")
+        btnNightChallenge.setProperty("class", "ActionHubBtn")
+        btnNightChallenge.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnNightChallenge.setToolTip("Sorteia um desafio/restrição e envia ao overlay do OBS")
+        btnNightChallenge.clicked.connect(lambda: self.dashboard._openNightChallenge() if hasattr(self.dashboard, '_openNightChallenge') else None)
+
+        btnWheelPoll = QPushButton("📊 Enquete Roleta")
+        btnWheelPoll.setProperty("class", "ActionHubBtn")
+        btnWheelPoll.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnWheelPoll.setToolTip("Envia 3 jogos da roleta para enquete no overlay OBS")
+        btnWheelPoll.clicked.connect(lambda: self.dashboard._launchWheelPoll() if hasattr(self.dashboard, '_launchWheelPoll') else None)
+
+        btnMarathon = QPushButton("📋 Maratona")
+        btnMarathon.setProperty("class", "ActionHubBtn")
+        btnMarathon.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnMarathon.setToolTip("Gerencia fila/playlist de até 8 jogos da live")
+        btnMarathon.clicked.connect(lambda: self.dashboard._openMarathonQueue() if hasattr(self.dashboard, '_openMarathonQueue') else None)
+
+        btnDiary = QPushButton("📝 Diário Caçada")
+        btnDiary.setProperty("class", "ActionHubBtn")
+        btnDiary.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnDiary.setToolTip("Registra nota, status e comentário rápido no banco")
+        btnDiary.clicked.connect(lambda: self.dashboard._openHuntDiary() if hasattr(self.dashboard, '_openHuntDiary') else None)
+
+        btnStartingSoon = QPushButton("🐺 Em Breve (F9)")
+        btnStartingSoon.setProperty("class", "ActionHubBtn")
+        btnStartingSoon.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnStartingSoon.setToolTip("Abre tela de contagem regressiva com lobo 3D (F9)")
+        btnStartingSoon.clicked.connect(lambda: self.dashboard.toggleStartingSoon() if hasattr(self.dashboard, 'toggleStartingSoon') else None)
+
+        btnPreLive = QPushButton("✅ Check Pré-Live")
+        btnPreLive.setProperty("class", "ActionHubBtn")
+        btnPreLive.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnPreLive.setToolTip("Verifica OBS, LIVE SAFE, overlay, áudio, controle e LaunchBox")
+        btnPreLive.clicked.connect(lambda: self.dashboard._openPreLiveCheck() if hasattr(self.dashboard, '_openPreLiveCheck') else None)
+
+        btnReloadCover = QPushButton("🔄 Recarregar Capa")
+        btnReloadCover.setProperty("class", "ActionHubBtn")
+        btnReloadCover.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnReloadCover.setToolTip("Limpa cache deste jogo e busca a capa novamente")
+        btnReloadCover.clicked.connect(lambda: self.dashboard._reloadCurrentCover() if hasattr(self.dashboard, '_reloadCurrentCover') else None)
+
+        btnManual = QPushButton("📖 Manual eXoDOS")
+        btnManual.setProperty("class", "ActionHubBtn")
+        btnManual.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnManual.setToolTip("Abre o manual PDF do jogo no LaunchBox/eXoDOS")
+        btnManual.clicked.connect(lambda: self.dashboard._openCurrentManual() if hasattr(self.dashboard, '_openCurrentManual') else None)
+
+        liveGrid.addWidget(btnNightChallenge, 3, 0)
+        liveGrid.addWidget(btnWheelPoll, 3, 1)
+        liveGrid.addWidget(btnMarathon, 4, 0)
+        liveGrid.addWidget(btnDiary, 4, 1)
+        liveGrid.addWidget(btnStartingSoon, 5, 0)
+        liveGrid.addWidget(btnPreLive, 5, 1)
+        liveGrid.addWidget(btnReloadCover, 6, 0)
+        liveGrid.addWidget(btnManual, 6, 1)
+
         lt_layout.addLayout(liveGrid)
 
         self.btnChatBot = QPushButton("💬 Conectar Bot Twitch")
@@ -711,7 +813,24 @@ class HeroCardWidget(QFrame):
         status_text = "Zerado ✔" if finished else "Em aberto"
         fav_text = " • ⭐ Favorito" if fav else ""
         inst_text = " • ✔ Instalado" if is_installed else " • ⏳ Não Instalado"
-        self.gameStatsLabel.setText(f"Vezes jogado: {times_played}x • Status: {status_text}{fav_text}{inst_text}")
+        lb_extra = ""
+        if gameEntry and ("exodos" in gameEntry.lower() or gameEntry.lower().startswith("exodos:")):
+            try:
+                from aesgard.launchbox import getLaunchBoxGameMeta
+                lb_meta = getLaunchBoxGameMeta(gameEntry, getattr(self.dashboard, 'config', None))
+                if lb_meta:
+                    parts_lb = []
+                    if lb_meta.get("year"):
+                        parts_lb.append(lb_meta["year"])
+                    if lb_meta.get("genres"):
+                        parts_lb.append(lb_meta["genres"].split(";")[0].strip())
+                    if lb_meta.get("developer"):
+                        parts_lb.append(lb_meta["developer"])
+                    if parts_lb:
+                        lb_extra = " • " + " · ".join(parts_lb)
+            except Exception:
+                pass
+        self.gameStatsLabel.setText(f"Vezes jogado: {times_played}x • Status: {status_text}{fav_text}{inst_text}{lb_extra}")
 
         if fav:
             self.btnFavorite.setText("⭐ Favorito")
@@ -775,8 +894,8 @@ class HeroCardWidget(QFrame):
             pilImg = pilImg.convert("RGBA")
             data = pilImg.tobytes("raw", "RGBA")
             qim = QImage(data, pilImg.size[0], pilImg.size[1], QImage.Format.Format_RGBA8888)
-            cover_w = getattr(cfg, 'uiCoverWidth', 160) if cfg else 160
-            cover_h = getattr(cfg, 'uiCoverHeight', 160) if cfg else 160
+            cover_w = max(240, int(getattr(cfg, 'uiCoverWidth', 160) if cfg else 160))
+            cover_h = max(240, int(getattr(cfg, 'uiCoverHeight', 160) if cfg else 160))
             pix = QPixmap.fromImage(qim).scaled(cover_w, cover_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self.imageLabel.setPixmap(pix)
             if hasattr(self.dashboard, 'overlayWindow') and self.dashboard.overlayWindow and self.dashboard.overlayWindow.isVisible():
@@ -849,13 +968,24 @@ class HeroCardWidget(QFrame):
         target = getattr(self.dashboard, 'currentChoice', None)
         if not target:
             return
+        from aesgard.privacy import is_obs_running, redact_sensitive_text
+        if is_obs_running():
+            logger.warning("[PRIVACY] Blocked 'Abrir Pasta' because OBS Studio is running.")
+            QMessageBox.warning(
+                self,
+                "🛡️ Proteção de Privacidade",
+                "<b>O OBS Studio está em execução!</b><br><br>"
+                "Abrir o Explorador de Arquivos durante a live pode expor caminhos locais, "
+                "nome de usuário e pastas recentes.<br><br>"
+                "Feche o OBS para abrir a pasta do jogo."
+            )
+            return
         cfg = getattr(self.dashboard, 'config', None)
         pn_path = getattr(cfg, 'playnitePath', '') if cfg else ''
         ok, info = openGameFolder(target, playnitePath=pn_path)
         if ok:
             logger.info(f"[HERO] Opened folder for '{formatDisplayName(target)}'")
         else:
-            from aesgard.privacy import redact_sensitive_text
             safe_info = redact_sensitive_text(info, redact_paths=True)
             logger.warning(f"[HERO] Failed to open folder for '{formatDisplayName(target)}': {safe_info}")
             QMessageBox.warning(
@@ -997,6 +1127,9 @@ class HeroCardWidget(QFrame):
         self._rouletteTimer = QTimer(self)
         self._rouletteTimer.timeout.connect(self._onRouletteTick)
         self._rouletteTimer.start(self._rouletteInterval)
+        if hasattr(self, 'cubeSpinner') and self.cubeSpinner:
+            self.cubeSpinner.setGeometry(self.cubeSpinner.parent().rect())
+            self.cubeSpinner.start()
 
     def _onRouletteTick(self):
         self._rouletteTicks += 1
@@ -1020,6 +1153,8 @@ class HeroCardWidget(QFrame):
 
         if self._rouletteTicks >= self._rouletteTotalTicks:
             self._rouletteTimer.stop()
+            if hasattr(self, 'cubeSpinner') and self.cubeSpinner:
+                self.cubeSpinner.stop()
             self.btnReroll.setEnabled(True)
             get_sound_manager().play("reveal")
             if self._rouletteCallback:
