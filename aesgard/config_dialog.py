@@ -631,6 +631,19 @@ class ConfigDialog(QDialog):
         musicRow.addWidget(btnBrowseMusic)
         rLayout.addLayout(musicRow)
 
+        speedRow = QHBoxLayout()
+        speedRow.addWidget(QLabel("⚡ Velocidade da Toaster Sorteada:"))
+        self.spinWinnerSpeed = QSpinBox()
+        self.spinWinnerSpeed.setRange(3, 25)
+        self.spinWinnerSpeed.setValue(10)
+        self.spinWinnerSpeed.setSuffix(" px/frame")
+        self.spinWinnerSpeed.setFixedWidth(120)
+        self.spinWinnerSpeed.setMinimumHeight(32)
+        speedRow.addWidget(self.spinWinnerSpeed)
+        speedRow.addWidget(QLabel("(padrão: 10 px/frame)"))
+        speedRow.addStretch()
+        rLayout.addLayout(speedRow)
+
         layout.addWidget(grpRoulette)
 
         # Web Overlay for OBS Studio
@@ -945,6 +958,7 @@ class ConfigDialog(QDialog):
         self.txtYtLive.setText(getattr(cfg, 'streamerYouTubeLiveChannel', ''))
         self.chkRouletteEnabled.setChecked(getattr(cfg, 'streamerRouletteEnabled', True))
         self.spinRouletteDur.setValue(getattr(cfg, 'streamerRouletteDurationMs', 2600))
+        self.spinWinnerSpeed.setValue(int(round(getattr(cfg, 'wheelWinnerSpeed', 10.0))))
         self.txtWheelMusic.setText(getattr(cfg, 'wheelMusicPath', 'assets/sounds/roletrando.wav'))
         
         chroma = getattr(cfg, 'streamerOverlayChromaKey', 'dark')
@@ -993,6 +1007,7 @@ class ConfigDialog(QDialog):
                 "rouletteDurationMs": str(self.spinRouletteDur.value()),
                 "wheelMinSlices": str(self.spinWheelMinSlices.value()),
                 "wheelMaxSlices": str(max(self.spinWheelMinSlices.value(), self.spinWheelMaxSlices.value())),
+                "wheelWinnerSpeed": str(self.spinWinnerSpeed.value()),
                 "wheelMusicPath": self.txtWheelMusic.text().strip() or "assets/sounds/roletrando.wav",
                 "overlayChromaKey": self.comboChroma.currentText().split()[0]
             },

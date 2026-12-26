@@ -600,8 +600,9 @@ def executeGame(choosedGame, steamOwnedGames=None):
         if choosedGame.startswith(PLAYNITE_PREFIX):
             parts = choosedGame.split(":")
             game_id = parts[-1]
+            game_name = ":".join(parts[1:-1]).strip() if len(parts) >= 3 else ""
             uriPrefix = getattr(__CONFIG__, 'playniteUriPrefix', 'playnite://playnite/start/')
-            if launchPlayniteGame(game_id, uriPrefix=uriPrefix):
+            if launchPlayniteGame(game_id, uriPrefix=uriPrefix, gameName=game_name or None):
                 return True
 
         # 2. eXoDOS Game

@@ -88,10 +88,7 @@ def formatDisplayName(rawName) -> str:
     else:
         # Local folder path
         clean = name.replace("\\", "/").rstrip("/")
-        folder_title = clean.split("/")[-1]
-        if "dosbox" in clean.lower():
-            return f"[DOSBox] {folder_title}"
-        return folder_title
+        return clean.split("/")[-1]
     return name
 
 

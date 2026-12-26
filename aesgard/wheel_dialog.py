@@ -442,7 +442,6 @@ class WheelPanelWidget(QFrame):
         self._bg_order: list[str] = []
         self._flyers: list[dict] = []
         self._fly_rng = random.Random()
-        self._bg_seeded = False
         self._bg_blink_phase = 0.0
         self._is_loading_covers = bool(self.candidates)
         self._loader_t = 0.0          # 0..4 perimeter progress around the 4 corners
@@ -577,37 +576,75 @@ class WheelPanelWidget(QFrame):
                 f["vx"] = -spd
                 f["vy"] = spd * 0.68
 
+    def _get_winner_speed(self) -> float:
+        cfg = getattr(self.parent(), 'config', None)
+        if cfg is None and hasattr(self.parent(), 'dashboard'):
+            cfg = getattr(self.parent().dashboard, 'config', None)
+        try:
+            val = float(getattr(cfg, 'wheelWinnerSpeed', 10.0)) if cfg else 10.0
+            return max(3.0, min(25.0, val))
+        except Exception:
+            return 10.0
+
     def _activate_winner_bounce(self, winner: str):
-        """Detaches the winning flyer from the normal stream, places it at a corner,
-        and starts its own independent bouncing flow inside the panel."""
+        """Detaches the winning flyer from the normal stream (spawning it if absent
+        because of the 10-flyer cap), places it at a corner, and launches it fast
+        and independently inside the panel."""
+        if not winner:
+            return
         w = max(self.width(), 400)
         h = max(self.height(), 300)
+
+        # Ensure the winner cover exists in _bg_covers (pull from wheel cache if needed)
+        if winner not in self._bg_covers:
+            wheel_pix = self.wheel._covers.get(winner) if hasattr(self, 'wheel') else None
+            if wheel_pix and not wheel_pix.isNull():
+                self._bg_covers[winner] = wheel_pix.scaled(
+                    110, 110,
+                    Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+                    Qt.TransformationMode.SmoothTransformation
+                )
+                if winner not in self._bg_order:
+                    self._bg_order.append(winner)
+
+        target_flyer = None
         for f in self._flyers:
             if f["entry"] == winner:
-                f["bouncing"] = True
-                pad_x = f["size"] * 0.92
-                pad_y = f["size"] * 0.62
-                min_x, max_x = pad_x, max(pad_x + 1, w - pad_x)
-                min_y, max_y = pad_y, max(pad_y + 1, h - pad_y)
-                # Start strictly at one of the 4 corners and launch inward
-                corners = [
-                    (min_x, min_y, 1, 1),
-                    (max_x, min_y, -1, 1),
-                    (min_x, max_y, 1, -1),
-                    (max_x, max_y, -1, -1),
-                ]
-                cx, cy, dx, dy = self._fly_rng.choice(corners)
-                f["x"] = cx
-                f["y"] = cy
-                base_angle = math.atan2(dy, dx) + self._fly_rng.uniform(-0.25, 0.25)
-                speed = self._fly_rng.uniform(3.4, 4.6)
-                f["vx"] = abs(math.cos(base_angle) * speed) * dx
-                f["vy"] = abs(math.sin(base_angle) * speed) * dy
+                target_flyer = f
             elif f.get("bouncing"):
                 f["bouncing"] = False
                 spd = 0.75 + 1.15 * f["depth"]
                 f["vx"] = -spd
                 f["vy"] = spd * 0.68
+
+        if target_flyer is None:
+            # Winner wasn't in the active 10-flyer flock (e.g. >10 slices) — spawn it now!
+            target_flyer = self._spawn_flyer(winner, random_pos=False)
+            target_flyer["depth"] = 1.0
+            target_flyer["size"] = 96
+            self._flyers.append(target_flyer)
+
+        target_flyer["bouncing"] = True
+        target_flyer["wing_speed"] = 0.28  # brisk energetic wingbeat
+        pad_x = target_flyer["size"] * 0.92
+        pad_y = target_flyer["size"] * 0.62
+        min_x, max_x = pad_x, max(pad_x + 1, w - pad_x)
+        min_y, max_y = pad_y, max(pad_y + 1, h - pad_y)
+        corners = [
+            (min_x, min_y, 1, 1),
+            (max_x, min_y, -1, 1),
+            (min_x, max_y, 1, -1),
+            (max_x, max_y, -1, -1),
+        ]
+        cx, cy, dx, dy = self._fly_rng.choice(corners)
+        target_flyer["x"] = cx
+        target_flyer["y"] = cy
+        base_angle = math.atan2(dy, dx) + self._fly_rng.uniform(-0.25, 0.25)
+        base_spd = self._get_winner_speed()
+        speed = base_spd * self._fly_rng.uniform(0.92, 1.12)
+        target_flyer["vx"] = abs(math.cos(base_angle) * speed) * dx
+        target_flyer["vy"] = abs(math.sin(base_angle) * speed) * dy
+        self.update()
 
     def _step_bg(self):
         if self._bg_paused:
@@ -654,8 +691,9 @@ class WheelPanelWidget(QFrame):
                     f["vy"] = -abs(f["vy"])
                     bounced = True
                 if bounced:
-                    # Slight random deflection on bounce so path stays lively & unpredictable
-                    speed = max(2.6, min(4.8, math.hypot(f["vx"], f["vy"])))
+                    # Slight random deflection on bounce using configured winner speed
+                    base_spd = self._get_winner_speed()
+                    speed = max(base_spd * 0.85, min(base_spd * 1.25, math.hypot(f["vx"], f["vy"])))
                     ang = math.atan2(f["vy"], f["vx"]) + self._fly_rng.uniform(-0.35, 0.35)
                     f["vx"] = math.cos(ang) * speed
                     f["vy"] = math.sin(ang) * speed
@@ -782,9 +820,15 @@ class WheelPanelWidget(QFrame):
         base_grad.setColorAt(1.0, QColor("#0b1829"))
         painter.fillRect(self.rect(), base_grad)
 
-        # Draw Flying Covers (sorted back-to-front by depth)
+        # Draw normal Flying Covers first, then the bouncing winner flyer on top
+        winner_flyer = None
         for f in self._flyers:
+            if f.get("bouncing") and self.winner and f["entry"] == self.winner and not self.wheel.is_spinning:
+                winner_flyer = f
+                continue
             self._draw_flying_cover(painter, f)
+        if winner_flyer is not None:
+            self._draw_flying_cover(painter, winner_flyer)
 
         # Draw perimeter Loading Flying Toaster while slice covers are still loading
         if self._is_loading_covers:

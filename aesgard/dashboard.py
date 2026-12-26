@@ -12,15 +12,16 @@ import webbrowser
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QSplitter, QMessageBox, QStackedWidget,
-    QButtonGroup, QCheckBox, QFrame, QFileDialog, QMenu
+    QButtonGroup, QCheckBox, QFrame, QFileDialog, QMenu, QDialog, QPlainTextEdit
 )
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal, QObject
 from PyQt6.QtGui import QFont, QPixmap, QShortcut, QKeySequence
 
 from aesgard.ui.styles import STYLESHEET
 from aesgard.ui.theme import ThemedCentralWidget, extractChannelHandle, BACKGROUND_PRESETS
 from aesgard.ui.views import (
     HeroCardWidget, DatabaseBrowserWidget, GotdView, GotyView,
+    MetacriticView, GamesRankedView, RankingHallView,
     ChatChoiceView, LiveHistoryView, SessionBarWidget
 )
 from aesgard.database import getDatabaseStats, getPlayedGamesSet, setGameInstalled
@@ -35,6 +36,85 @@ from aesgard.wheel_dialog import WheelPanelWidget
 from aesgard.ui import detectPlatform, formatDisplayName
 
 logger = logging.getLogger(__name__)
+
+
+class _QtLogSignalBridge(QObject):
+    """Thread-safe signal bridge from Python logging to Qt widgets."""
+    logEmitted = pyqtSignal(str, int)  # (formatted_message, levelno)
+
+
+class _QtLogHandler(logging.Handler):
+    def __init__(self, bridge: _QtLogSignalBridge):
+        super().__init__()
+        self.bridge = bridge
+
+    def emit(self, record):
+        try:
+            msg = self.format(record)
+            self.bridge.logEmitted.emit(msg, record.levelno)
+        except Exception:
+            pass
+
+
+class LogConsoleDialog(QDialog):
+    """Real-time non-modal in-app console log viewer for debugging without Alt+Tab."""
+    def __init__(self, buffer_lines, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("🖥️ Console de Log em Tempo Real — Canino Gaming")
+        self.resize(860, 420)
+        self.setStyleSheet("""
+            QDialog { background-color: #070d16; color: #e2ecf5; }
+            QPlainTextEdit {
+                background-color: #04080f;
+                border: 1px solid #1c324b;
+                border-radius: 8px;
+                color: #cbd5e1;
+                font-family: 'Consolas', 'Cascadia Mono', monospace;
+                font-size: 11px;
+                padding: 8px;
+            }
+        """)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(8)
+
+        self.textEdit = QPlainTextEdit()
+        self.textEdit.setReadOnly(True)
+        self.textEdit.setMaximumBlockCount(1000)
+        layout.addWidget(self.textEdit, 1)
+
+        btnRow = QHBoxLayout()
+        btnClear = QPushButton("🧹 Limpar")
+        btnClear.setObjectName("BtnSecondary")
+        btnClear.clicked.connect(self.textEdit.clear)
+        btnCopy = QPushButton("📋 Copiar Tudo")
+        btnCopy.setObjectName("BtnSecondary")
+        btnCopy.clicked.connect(lambda: QApplication.clipboard().setText(self.textEdit.toPlainText()))
+        btnClose = QPushButton("Fechar")
+        btnClose.setObjectName("BtnSecondary")
+        btnClose.clicked.connect(self.hide)
+        btnRow.addWidget(btnClear)
+        btnRow.addWidget(btnCopy)
+        btnRow.addStretch()
+        btnRow.addWidget(btnClose)
+        layout.addLayout(btnRow)
+
+        for line, lvl in buffer_lines:
+            self.append_line(line, lvl)
+
+    def append_line(self, line: str, levelno: int = logging.INFO):
+        import html
+        if levelno >= logging.ERROR:
+            color = "#f87171"
+        elif levelno >= logging.WARNING:
+            color = "#fbbf24"
+        elif levelno >= logging.INFO:
+            color = "#cbd5e1"
+        else:
+            color = "#64748b"
+        self.textEdit.appendHtml(f'<span style="color:{color};">{html.escape(line)}</span>')
+        sb = self.textEdit.verticalScrollBar()
+        sb.setValue(sb.maximum())
 
 
 class GamingDashboard(QMainWindow):
@@ -63,6 +143,17 @@ class GamingDashboard(QMainWindow):
         self.currentGoty = None
         self.liveHistoryMgr = LiveHistoryManager(dbPath=getattr(self.config, 'DatabaseName', 'Games.db'))
         self.overlayWindow = None
+
+        # Attach real-time thread-safe log handler (ring buffer of last 500 lines)
+        self._logBuffer = []
+        self._logDialog = None
+        self._logBridge = _QtLogSignalBridge(self)
+        self._logBridge.logEmitted.connect(self._onLogMessage)
+        self._qtLogHandler = _QtLogHandler(self._logBridge)
+        self._qtLogHandler.setFormatter(logging.Formatter(
+            '[%(levelname)s] %(asctime)s - %(name)s: %(message)s', datefmt='%H:%M:%S'
+        ))
+        logging.getLogger().addHandler(self._qtLogHandler)
 
         # Start Web Overlay Server for OBS (port 8089)
         try:
@@ -176,6 +267,36 @@ class GamingDashboard(QMainWindow):
         # View 5: Biblioteca Completa (Database Browser full-width)
         self.database_browser = DatabaseBrowserWidget(self)
         self.stack.addWidget(self.database_browser)
+
+        # View 6: Hall of Metacritic (Top 10 por ano na biblioteca)
+        self.metacritic_view = MetacriticView(self)
+        self.stack.addWidget(self.metacritic_view)
+
+        # View 7: Hall do GamesRanked (ranking ao vivo do gamesranked.app)
+        self.gamesranked_view = GamesRankedView(self)
+        self.stack.addWidget(self.gamesranked_view)
+
+        # View 8: Hall do OpenCritic (por ano, ao vivo do opencritic.com)
+        self.opencritic_view = RankingHallView(
+            self,
+            source_key="opencritic",
+            title="🎖️ Hall do OpenCritic",
+            accent="#f97316",
+            site_url="https://opencritic.com/browse/all",
+            allow_all_time=False,
+        )
+        self.stack.addWidget(self.opencritic_view)
+
+        # View 9: Steam Top 250 (geral e por ano, ao vivo do steam250.com)
+        self.steam250_view = RankingHallView(
+            self,
+            source_key="steam250",
+            title="🔥 Steam Top 250",
+            accent="#38bdf8",
+            site_url="https://steam250.com/top250",
+            allow_all_time=True,
+        )
+        self.stack.addWidget(self.steam250_view)
 
         # Initial Data Refresh
         self.updateHeroDisplay(self.currentChoice)
@@ -411,6 +532,13 @@ class GamingDashboard(QMainWindow):
         self.btnConfig.clicked.connect(self.onOpenConfigDialog)
         toolLayout.addWidget(self.btnConfig)
 
+        self.btnLogConsole = QPushButton("🖥️ Log")
+        self.btnLogConsole.setObjectName("BtnSecondary")
+        self.btnLogConsole.setToolTip("Abre/oculta o console de log em tempo real (sem Alt+Tab)")
+        self.btnLogConsole.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnLogConsole.clicked.connect(self.onToggleLogConsole)
+        toolLayout.addWidget(self.btnLogConsole)
+
         self.btnExit = QPushButton("🚪 Sair")
         self.btnExit.setObjectName("BtnSecondary")
         self.btnExit.setToolTip("Encerra o aplicativo fechando o servidor OBS, bot, roleta e timers corretamente")
@@ -501,6 +629,30 @@ class GamingDashboard(QMainWindow):
         self.btnNavGoty.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnNavGoty.clicked.connect(lambda: self.switchView(2))
 
+        self.btnNavMetacritic = QPushButton("⭐ Hall of Metacritic")
+        self.btnNavMetacritic.setProperty("class", "NavBtn")
+        self.btnNavMetacritic.setCheckable(True)
+        self.btnNavMetacritic.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnNavMetacritic.clicked.connect(lambda: self.switchView(6))
+
+        self.btnNavGamesRanked = QPushButton("📈 Hall do GamesRanked")
+        self.btnNavGamesRanked.setProperty("class", "NavBtn")
+        self.btnNavGamesRanked.setCheckable(True)
+        self.btnNavGamesRanked.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnNavGamesRanked.clicked.connect(lambda: self.switchView(7))
+
+        self.btnNavOpenCritic = QPushButton("🎖️ OpenCritic")
+        self.btnNavOpenCritic.setProperty("class", "NavBtn")
+        self.btnNavOpenCritic.setCheckable(True)
+        self.btnNavOpenCritic.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnNavOpenCritic.clicked.connect(lambda: self.switchView(8))
+
+        self.btnNavSteam250 = QPushButton("🔥 Steam Top 250")
+        self.btnNavSteam250.setProperty("class", "NavBtn")
+        self.btnNavSteam250.setCheckable(True)
+        self.btnNavSteam250.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnNavSteam250.clicked.connect(lambda: self.switchView(9))
+
         self.btnNavChatChoice = QPushButton("🐺 Enquete Live")
         self.btnNavChatChoice.setProperty("class", "NavBtn")
         self.btnNavChatChoice.setCheckable(True)
@@ -518,6 +670,10 @@ class GamingDashboard(QMainWindow):
         self.navGroup.addButton(self.btnNavLibrary)
         self.navGroup.addButton(self.btnNavGotd)
         self.navGroup.addButton(self.btnNavGoty)
+        self.navGroup.addButton(self.btnNavMetacritic)
+        self.navGroup.addButton(self.btnNavGamesRanked)
+        self.navGroup.addButton(self.btnNavOpenCritic)
+        self.navGroup.addButton(self.btnNavSteam250)
         self.navGroup.addButton(self.btnNavChatChoice)
         self.navGroup.addButton(self.btnNavLiveHistory)
 
@@ -525,6 +681,10 @@ class GamingDashboard(QMainWindow):
         navLayout.addWidget(self.btnNavLibrary)
         navLayout.addWidget(self.btnNavGotd)
         navLayout.addWidget(self.btnNavGoty)
+        navLayout.addWidget(self.btnNavMetacritic)
+        navLayout.addWidget(self.btnNavGamesRanked)
+        navLayout.addWidget(self.btnNavOpenCritic)
+        navLayout.addWidget(self.btnNavSteam250)
         navLayout.addWidget(self.btnNavChatChoice)
         navLayout.addWidget(self.btnNavLiveHistory)
         navLayout.addStretch()
@@ -547,6 +707,19 @@ class GamingDashboard(QMainWindow):
 
     def switchView(self, index):
         self.stack.setCurrentIndex(index)
+        # Auto-pause wheel animations on inactive tabs to save CPU/GPU
+        if hasattr(self, 'wheel_panel') and self.wheel_panel:
+            wp = self.wheel_panel
+            if index == 0:
+                if hasattr(wp, '_bg_timer') and not wp._bg_timer.isActive():
+                    wp._bg_timer.start()
+                if hasattr(wp, 'wheel') and hasattr(wp.wheel, '_idle_timer') and not wp.wheel._idle_timer.isActive():
+                    wp.wheel._idle_timer.start()
+            elif not getattr(wp.wheel, 'is_spinning', False):
+                if hasattr(wp, '_bg_timer'):
+                    wp._bg_timer.stop()
+                if hasattr(wp, 'wheel') and hasattr(wp.wheel, '_idle_timer'):
+                    wp.wheel._idle_timer.stop()
         if index == 0:
             self.btnNavMain.setChecked(True)
         elif index == 1:
@@ -564,6 +737,22 @@ class GamingDashboard(QMainWindow):
         elif index == 5:
             self.btnNavLibrary.setChecked(True)
             self.refreshTable()
+        elif index == 6:
+            self.btnNavMetacritic.setChecked(True)
+            if hasattr(self, 'metacritic_view'):
+                self.metacritic_view.refreshTable()
+        elif index == 7:
+            self.btnNavGamesRanked.setChecked(True)
+            if hasattr(self, 'gamesranked_view'):
+                self.gamesranked_view.refreshTable()
+        elif index == 8:
+            self.btnNavOpenCritic.setChecked(True)
+            if hasattr(self, 'opencritic_view'):
+                self.opencritic_view.refreshTable()
+        elif index == 9:
+            self.btnNavSteam250.setChecked(True)
+            if hasattr(self, 'steam250_view'):
+                self.steam250_view.refreshTable()
 
     # -------------------------------------------------------------
     # 3. View 0: Sorteador Geral & Explorador do Banco
@@ -917,6 +1106,23 @@ class GamingDashboard(QMainWindow):
         except Exception as e:
             logger.exception(f"Error in onSyncSources: {e}")
 
+    def _onLogMessage(self, msg: str, levelno: int):
+        self._logBuffer.append((msg, levelno))
+        if len(self._logBuffer) > 500:
+            self._logBuffer = self._logBuffer[-500:]
+        if self._logDialog is not None:
+            self._logDialog.append_line(msg, levelno)
+
+    def onToggleLogConsole(self):
+        if self._logDialog is None:
+            self._logDialog = LogConsoleDialog(self._logBuffer, parent=self)
+        if self._logDialog.isVisible():
+            self._logDialog.hide()
+        else:
+            self._logDialog.show()
+            self._logDialog.raise_()
+            self._logDialog.activateWindow()
+
     def onExitApp(self):
         """Gracefully closes resources and exits the application."""
         self.close()
@@ -989,6 +1195,15 @@ class GamingDashboard(QMainWindow):
             stop_overlay_server()
         except Exception as e:
             logger.debug(f"Erro ao encerrar servidor web overlay: {e}")
+
+        # 8. Detach real-time log handler cleanly
+        try:
+            if hasattr(self, '_qtLogHandler') and self._qtLogHandler:
+                logging.getLogger().removeHandler(self._qtLogHandler)
+            if hasattr(self, '_logDialog') and self._logDialog:
+                self._logDialog.close()
+        except Exception:
+            pass
 
         logger.info("Recursos encerrados com sucesso.")
 
