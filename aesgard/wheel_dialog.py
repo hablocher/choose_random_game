@@ -883,6 +883,13 @@ class WheelPanelWidget(QFrame):
         self._music_player = None
         self._music_output = None
 
+        # After Dark screensaver ambient particles (lazy-initialized)
+        self._screensaver_override = None
+        self._stars = []
+        self._bubbles = []
+        self._rain_cols = []
+        self._ss_phase = 0.0
+
         self._bg_timer = QTimer(self)
         self._bg_timer.setInterval(40)  # smooth 25 FPS
         self._bg_timer.timeout.connect(self._step_bg)
@@ -1091,6 +1098,95 @@ class WheelPanelWidget(QFrame):
         )
         self.update()
 
+    def retranslateUi(self):
+        from aesgard.i18n import t
+        if hasattr(self, 'lblWheelTitle'):
+            self.lblWheelTitle.setText(t("wheel.title_full"))
+        if hasattr(self, 'btnSpin') and not self.wheel.is_spinning and not self._is_loading_covers:
+            self.btnSpin.setText(t("wheel.spin"))
+        if hasattr(self, 'lblResult') and not self.wheel.is_spinning and not self.winner:
+            self.lblResult.setText(t("wheel.result_idle"))
+        if hasattr(self, 'btnPlayWinner'):
+            self.btnPlayWinner.setText(t("wheel.play_winner"))
+        if hasattr(self, 'btnRefresh'):
+            self.btnRefresh.setText(t("wheel.new_slices"))
+        if hasattr(self, 'btnSkip'):
+            self.btnSkip.setText(t("wheel.skip"))
+        if hasattr(self, 'btnPrev'):
+            self.btnPrev.setText(t("wheel.prev"))
+        if hasattr(self, 'chkOnlyInstalled'):
+            self.chkOnlyInstalled.setText(t("wheel.only_installed"))
+        if hasattr(self, 'btnPauseBg'):
+            self.btnPauseBg.setText(t("wheel.bg_resume") if self._bg_paused else t("wheel.bg_pause"))
+        if hasattr(self, 'lblCount'):
+            self.lblCount.setText(t("wheel.slices_badge", count=len(self.candidates)))
+
+    def _get_screensaver_mode(self) -> str:
+        if self._screensaver_override:
+            return self._screensaver_override
+        p = self.parent()
+        while p is not None:
+            cfg = getattr(p, "config", None)
+            if cfg is not None:
+                return (getattr(cfg, "wheelScreensaver", "flying_toasters") or "flying_toasters").strip().lower()
+            p = p.parent()
+        return "flying_toasters"
+
+    def set_screensaver_mode(self, mode: str):
+        """Switches the active After Dark screensaver style immediately."""
+        m = (mode or "flying_toasters").strip().lower()
+        self._screensaver_override = m
+        self._stars.clear()
+        self._bubbles.clear()
+        self._rain_cols.clear()
+        w = max(self.width(), 720)
+        h = max(self.height(), 560)
+        for f in self._flyers:
+            if f.get("bouncing") and self.winner and f["entry"] == self.winner:
+                continue
+            if m == "starfield":
+                f["z"] = self._fly_rng.uniform(0.25, 1.0)
+                f["sx"] = self._fly_rng.uniform(-1.0, 1.0)
+                f["sy"] = self._fly_rng.uniform(-1.0, 1.0)
+            elif m == "fish_tank":
+                dir_sign = 1.0 if self._fly_rng.random() < 0.5 else -1.0
+                f["vx"] = dir_sign * self._fly_rng.uniform(0.8, 1.7)
+                f["vy"] = 0.0
+                f["y"] = self._fly_rng.uniform(h * 0.12, h * 0.88)
+            elif m == "bouncing_logos":
+                ang = self._fly_rng.uniform(0.35, 1.2) + self._fly_rng.choice([0, math.pi * 0.5, math.pi, math.pi * 1.5])
+                spd = self._fly_rng.uniform(1.8, 3.2)
+                f["vx"] = math.cos(ang) * spd
+                f["vy"] = math.sin(ang) * spd
+                f["x"] = max(60, min(w - 60, f["x"]))
+                f["y"] = max(60, min(h - 60, f["y"]))
+            elif m == "matrix_rain":
+                f["vx"] = 0.0
+                f["vy"] = self._fly_rng.uniform(0.9, 2.0)
+            else:  # flying_toasters
+                spd = 0.75 + 1.15 * f["depth"]
+                f["vx"] = -spd
+                f["vy"] = spd * 0.68
+        self.update()
+
+    def _ensure_ss_particles(self, mode: str, w: int, h: int):
+        if mode == "starfield" and not self._stars:
+            self._stars = [
+                [self._fly_rng.uniform(-1.0, 1.0), self._fly_rng.uniform(-1.0, 1.0), self._fly_rng.uniform(0.08, 1.0)]
+                for _ in range(75)
+            ]
+        elif mode == "fish_tank" and not self._bubbles:
+            self._bubbles = [
+                [self._fly_rng.uniform(0, w), self._fly_rng.uniform(0, h), self._fly_rng.uniform(3, 9), self._fly_rng.uniform(0.5, 1.4)]
+                for _ in range(28)
+            ]
+        elif mode == "matrix_rain" and not self._rain_cols:
+            cols = max(14, w // 36)
+            self._rain_cols = [
+                [i * (w / cols) + 12, self._fly_rng.uniform(-h, h), self._fly_rng.uniform(2.5, 6.5), self._fly_rng.randint(5, 13)]
+                for i in range(cols)
+            ]
+
     def _step_bg(self):
         if self._bg_paused:
             return
@@ -1105,14 +1201,40 @@ class WheelPanelWidget(QFrame):
             return
         # Gentle sinusoidal pulse for the winning flying toaster (~1.6s breathe cycle)
         self._bg_blink_phase = (self._bg_blink_phase + 0.16) % (2.0 * math.pi)
+        self._ss_phase = (self._ss_phase + 0.07) % (2.0 * math.pi)
         w = max(self.width(), 1)
         h = max(self.height(), 1)
-        for f in self._flyers:
-            f["x"] += f["vx"]
-            f["y"] += f["vy"]
-            f["wing_phase"] = (f["wing_phase"] + f["wing_speed"]) % (2.0 * math.pi)
+        mode = self._get_screensaver_mode()
+        self._ensure_ss_particles(mode, w, h)
 
-            if f.get("bouncing") and self.winner and f["entry"] == self.winner and not self.wheel.is_spinning:
+        # Update ambient particles per mode
+        if mode == "starfield":
+            for st in self._stars:
+                st[2] -= 0.016
+                if st[2] <= 0.04:
+                    st[0] = self._fly_rng.uniform(-1.0, 1.0)
+                    st[1] = self._fly_rng.uniform(-1.0, 1.0)
+                    st[2] = 1.0
+        elif mode == "fish_tank":
+            for b in self._bubbles:
+                b[1] -= b[3]
+                b[0] += math.sin(self._ss_phase + b[1] * 0.04) * 0.4
+                if b[1] < -16:
+                    b[1] = h + 12
+                    b[0] = self._fly_rng.uniform(0, w)
+        elif mode == "matrix_rain":
+            for c in self._rain_cols:
+                c[1] += c[2]
+                if c[1] > h + c[3] * 18:
+                    c[1] = self._fly_rng.uniform(-180, -30)
+                    c[2] = self._fly_rng.uniform(2.5, 6.5)
+
+        for f in self._flyers:
+            is_winner_bounce = f.get("bouncing") and self.winner and f["entry"] == self.winner and not self.wheel.is_spinning
+            if is_winner_bounce:
+                f["x"] += f["vx"]
+                f["y"] += f["vy"]
+                f["wing_phase"] = (f["wing_phase"] + f["wing_speed"]) % (2.0 * math.pi)
                 # Independent bounce inside window bounds — NEVER leaves the panel!
                 pad_x = f["size"] * 0.92
                 pad_y = f["size"] * 0.62
@@ -1136,22 +1258,77 @@ class WheelPanelWidget(QFrame):
                     f["vy"] = -abs(f["vy"])
                     bounced = True
                 if bounced:
-                    # Slight random deflection on bounce using configured winner speed
                     base_spd = self._get_winner_speed()
                     speed = max(base_spd * 0.85, min(base_spd * 1.25, math.hypot(f["vx"], f["vy"])))
                     ang = math.atan2(f["vy"], f["vx"]) + self._fly_rng.uniform(-0.35, 0.35)
                     f["vx"] = math.cos(ang) * speed
                     f["vy"] = math.sin(ang) * speed
-                    # Ensure velocity still points inward
                     if (f["x"] <= min_x and f["vx"] < 0) or (f["x"] >= max_x and f["vx"] > 0):
                         f["vx"] = -f["vx"]
                     if (f["y"] <= min_y and f["vy"] < 0) or (f["y"] >= max_y and f["vy"] > 0):
                         f["vy"] = -f["vy"]
                 continue
 
+            if mode == "starfield":
+                f["z"] = f.get("z", self._fly_rng.uniform(0.3, 1.0)) - 0.0085
+                if f["z"] <= 0.14:
+                    f["z"] = 1.0
+                    f["sx"] = self._fly_rng.uniform(-0.95, 0.95)
+                    f["sy"] = self._fly_rng.uniform(-0.95, 0.95)
+                sx = f.get("sx", 0.3)
+                sy = f.get("sy", 0.2)
+                inv = 1.0 / f["z"]
+                f["x"] = (w * 0.5) + sx * w * 0.32 * inv
+                f["y"] = (h * 0.5) + sy * h * 0.32 * inv
+                f["depth"] = max(0.35, min(1.0, 1.15 - f["z"]))
+                continue
+
+            if mode == "fish_tank":
+                if abs(f["vx"]) < 0.4:
+                    f["vx"] = (1.0 if self._fly_rng.random() < 0.5 else -1.0) * self._fly_rng.uniform(0.8, 1.7)
+                f["x"] += f["vx"]
+                f["y"] += math.sin(self._ss_phase * 0.9 + f["wing_phase"]) * 0.65
+                f["wing_phase"] = (f["wing_phase"] + 0.06) % (2.0 * math.pi)
+                margin = f["size"] + 48
+                if f["x"] < -margin:
+                    f["x"] = w + margin * 0.7
+                    f["y"] = self._fly_rng.uniform(h * 0.12, h * 0.88)
+                elif f["x"] > w + margin:
+                    f["x"] = -margin * 0.7
+                    f["y"] = self._fly_rng.uniform(h * 0.12, h * 0.88)
+                continue
+
+            if mode == "bouncing_logos":
+                f["x"] += f["vx"]
+                f["y"] += f["vy"]
+                pad = f["size"] * 0.55
+                if f["x"] <= pad:
+                    f["x"] = pad
+                    f["vx"] = abs(f["vx"])
+                elif f["x"] >= w - pad:
+                    f["x"] = w - pad
+                    f["vx"] = -abs(f["vx"])
+                if f["y"] <= pad:
+                    f["y"] = pad
+                    f["vy"] = abs(f["vy"])
+                elif f["y"] >= h - pad:
+                    f["y"] = h - pad
+                    f["vy"] = -abs(f["vy"])
+                continue
+
+            if mode == "matrix_rain":
+                f["y"] += max(0.8, abs(f["vy"]))
+                if f["y"] > h + f["size"] + 40:
+                    f["y"] = -f["size"] - self._fly_rng.uniform(10, 120)
+                    f["x"] = self._fly_rng.uniform(40, max(50, w - 40))
+                continue
+
+            # Default: Flying Toasters
+            f["x"] += f["vx"]
+            f["y"] += f["vy"]
+            f["wing_phase"] = (f["wing_phase"] + f["wing_speed"]) % (2.0 * math.pi)
             margin = f["size"] + 48
             if f["x"] < -margin or f["y"] > h + margin:
-                # Respawn at top-right preferring covers not currently on screen
                 next_entry = self._pick_next_bg_entry(exclude_current=f["entry"])
                 new_f = self._spawn_flyer(next_entry, random_pos=False)
                 f.update(new_f)
@@ -1258,14 +1435,68 @@ class WheelPanelWidget(QFrame):
         painter.save()
         painter.setClipPath(clip)
 
-        # Base deep night sky gradient (After Dark vibe)
+        # Base sky gradient (adapts cleanly to Pastel Light vs Arctic Dark theme mode)
+        mode = self._get_screensaver_mode()
+        self._ensure_ss_particles(mode, max(self.width(), 1), max(self.height(), 1))
+        is_light = False
+        _p = self.parent()
+        while _p is not None:
+            _cfg = getattr(_p, "config", None)
+            if _cfg is not None:
+                is_light = (getattr(_cfg, "themeMode", "dark") or "dark").strip().lower() == "light"
+                break
+            _p = _p.parent()
         base_grad = QLinearGradient(0, 0, self.width(), self.height())
-        base_grad.setColorAt(0.0, QColor("#091322"))
-        base_grad.setColorAt(0.5, QColor("#060c16"))
-        base_grad.setColorAt(1.0, QColor("#0b1829"))
+        if is_light:
+            base_grad.setColorAt(0.0, QColor("#e8f1fb"))
+            base_grad.setColorAt(0.5, QColor("#dce8f6"))
+            base_grad.setColorAt(1.0, QColor("#edf4fc"))
+        elif mode == "fish_tank":
+            base_grad.setColorAt(0.0, QColor("#042033"))
+            base_grad.setColorAt(0.5, QColor("#031526"))
+            base_grad.setColorAt(1.0, QColor("#020d19"))
+        elif mode == "matrix_rain":
+            base_grad.setColorAt(0.0, QColor("#041214"))
+            base_grad.setColorAt(0.5, QColor("#030b0d"))
+            base_grad.setColorAt(1.0, QColor("#051718"))
+        elif mode == "starfield":
+            base_grad.setColorAt(0.0, QColor("#02040a"))
+            base_grad.setColorAt(1.0, QColor("#050914"))
+        else:
+            base_grad.setColorAt(0.0, QColor("#091322"))
+            base_grad.setColorAt(0.5, QColor("#060c16"))
+            base_grad.setColorAt(1.0, QColor("#0b1829"))
         painter.fillRect(self.rect(), base_grad)
 
-        # Draw normal Flying Covers first, then the bouncing winner flyer on top
+        # Ambient background effects for each After Dark screensaver mode
+        w_f, h_f = float(self.width()), float(self.height())
+        if mode == "starfield":
+            cx, cy = w_f * 0.5, h_f * 0.5
+            for sx, sy, sz in self._stars:
+                px = cx + (sx / sz) * w_f * 0.45
+                py = cy + (sy / sz) * h_f * 0.45
+                px2 = cx + (sx / min(1.0, sz + 0.04)) * w_f * 0.45
+                py2 = cy + (sy / min(1.0, sz + 0.04)) * h_f * 0.45
+                alpha = int(max(40, min(230, (1.0 - sz) * 255)))
+                painter.setPen(QPen(QColor(224, 242, 254, alpha), max(1.0, (1.0 - sz) * 2.2)))
+                painter.drawLine(QPointF(px2, py2), QPointF(px, py))
+        elif mode == "fish_tank":
+            painter.setPen(QPen(QColor(186, 230, 253, 110), 1.0))
+            painter.setBrush(QColor(125, 211, 252, 28))
+            for bx, by, br, _ in self._bubbles:
+                painter.drawEllipse(QPointF(bx, by), br, br)
+        elif mode == "matrix_rain":
+            painter.setPen(Qt.PenStyle.NoPen)
+            for cx, cy, _, length in self._rain_cols:
+                for k in range(length):
+                    yy = cy - k * 16.0
+                    if -20 <= yy <= h_f + 20:
+                        a = max(12, 130 - k * 11)
+                        col = QColor(56, 242, 195, a) if k == 0 else QColor(14, 165, 233, int(a * 0.7))
+                        painter.setBrush(col)
+                        painter.drawRoundedRect(QRectF(cx, yy, 5.0, 11.0), 2.0, 2.0)
+
+        # Draw normal covers first, then the bouncing winner flyer on top
         winner_flyer = None
         for f in self._flyers:
             if f.get("bouncing") and self.winner and f["entry"] == self.winner and not self.wheel.is_spinning:
@@ -1281,9 +1512,14 @@ class WheelPanelWidget(QFrame):
 
         # Very light edge vignette so flyers stay clearly visible while edges frame nicely
         vig = QRadialGradient(QPointF(self.width() / 2.0, self.height() / 2.0), max(self.width(), self.height()) * 0.72)
-        vig.setColorAt(0.0, QColor(6, 12, 22, 25))
-        vig.setColorAt(0.75, QColor(6, 12, 22, 55))
-        vig.setColorAt(1.0, QColor(4, 8, 15, 130))
+        if is_light:
+            vig.setColorAt(0.0, QColor(240, 246, 253, 0))
+            vig.setColorAt(0.75, QColor(220, 232, 246, 18))
+            vig.setColorAt(1.0, QColor(198, 216, 236, 65))
+        else:
+            vig.setColorAt(0.0, QColor(6, 12, 22, 25))
+            vig.setColorAt(0.75, QColor(6, 12, 22, 55))
+            vig.setColorAt(1.0, QColor(4, 8, 15, 130))
         painter.fillRect(self.rect(), vig)
 
         painter.restore()
@@ -1302,6 +1538,7 @@ class WheelPanelWidget(QFrame):
         headerRow = QHBoxLayout()
         headerRow.setSpacing(8)
         title = QLabel("🐺 RODA DAS PRESAS")
+        self.lblWheelTitle = title
         title.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
         title.setStyleSheet("color: #38bdf8; letter-spacing: 0.8px;")
 
@@ -1523,8 +1760,9 @@ class WheelPanelWidget(QFrame):
             self._is_loading_covers = False
             logger.info(f"[RODA] Loaded {len(self.wheel._covers)}/{len(self.candidates)} slice covers (gen={gen}). Spin enabled.")
             if not self.wheel.is_spinning and self.candidates:
+                from aesgard.i18n import t
                 self.btnSpin.setEnabled(True)
-                self.btnSpin.setText("🎡 GIRAR ROLETA!")
+                self.btnSpin.setText(t("wheel.spin"))
             self.update()
 
     def set_candidates(self, candidates: list[str]):
@@ -1533,11 +1771,13 @@ class WheelPanelWidget(QFrame):
         self._is_loading_covers = bool(self.candidates)
         self._loader_t = 0.0
         if self._is_loading_covers:
+            from aesgard.i18n import t
             self.btnSpin.setEnabled(False)
-            self.btnSpin.setText("⏳ Carregando capas...")
+            self.btnSpin.setText(t("wheel.loading"))
         else:
+            from aesgard.i18n import t
             self.btnSpin.setEnabled(False)
-            self.btnSpin.setText("🎡 GIRAR ROLETA!")
+            self.btnSpin.setText(t("wheel.spin"))
         if self.winner and self.winner not in self.candidates:
             self.winner = None
             self.btnPlayWinner.setEnabled(False)
@@ -1555,7 +1795,8 @@ class WheelPanelWidget(QFrame):
         self.wheel.set_candidates(self.candidates)
         self.lblCount.setText(f"{len(self.candidates)} presas na roleta")
         if not self.wheel.is_spinning:
-            self.lblResult.setText("Fatias atualizadas! Clique em Girar Roleta.")
+            from aesgard.i18n import t
+            self.lblResult.setText(t("wheel.result_refreshed"))
             self.lblResult.setStyleSheet("""
                 background: rgba(12, 21, 34, 0.9);
                 border: 1px solid #1e354e;
@@ -1575,7 +1816,8 @@ class WheelPanelWidget(QFrame):
         self.btnSpin.setEnabled(False)
         self.btnPlayWinner.setEnabled(False)
         self.btnRefresh.setEnabled(False)
-        self.lblResult.setText("🌀 Girando a roleta...")
+        from aesgard.i18n import t
+        self.lblResult.setText(t("wheel.result_spinning"))
         self.lblResult.setStyleSheet("""
             background: rgba(30, 41, 59, 0.9);
             border: 1px solid #00f2fe;
@@ -1608,10 +1850,11 @@ class WheelPanelWidget(QFrame):
         name = formatDisplayName(winner)
         plat = detectPlatform(winner)
         logger.info(f"[RODA] Spin finished! Winner: '{name}' [{plat}] (raw={winner})")
+        from aesgard.i18n import t
         if plat and plat.lower() not in ("exodos", "dosbox"):
-            self.lblResult.setText(f"🎉 SORTEADO: {name} [{plat}]")
+            self.lblResult.setText(t("wheel.winner_with_plat", name=name, plat=plat))
         else:
-            self.lblResult.setText(f"🎉 SORTEADO: {name}")
+            self.lblResult.setText(t("wheel.winner", name=name))
         self.lblResult.setStyleSheet("""
             background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(16, 185, 129, 0.2), stop:1 rgba(6, 182, 212, 0.2));
             border: 2px solid #10b981;
@@ -1649,6 +1892,7 @@ class WheelOfFortuneDialog(QDialog):
 
         # Header
         title = QLabel("🐺 RODA DAS PRESAS")
+        self.lblWheelTitle = title
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("font-size: 20px; font-weight: 900; color: #38bdf8; letter-spacing: 1px;")
         layout.addWidget(title)

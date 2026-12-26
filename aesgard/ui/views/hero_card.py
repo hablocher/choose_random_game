@@ -270,17 +270,18 @@ class HeroCardWidget(QFrame):
         # 1. Header & Spotlight Identity
         # =====================================================================
         heroHeader = QHBoxLayout()
-        headerText = QLabel("🐺 PRESA SORTEADA")
-        headerText.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
-        headerText.setStyleSheet("color: #38bdf8; letter-spacing: 0.8px;")
+        from aesgard.i18n import t as _t
+        self.heroHeaderLabel = QLabel(_t("hero.header"))
+        self.heroHeaderLabel.setFont(QFont("Segoe UI", 10, QFont.Weight.Bold))
+        self.heroHeaderLabel.setStyleSheet("color: #38bdf8; letter-spacing: 0.8px;")
 
-        self.hltbBadge = QLabel("⏱️ HLTB: --")
+        self.hltbBadge = QLabel(_t("hero.hltb_empty"))
         self.hltbBadge.setObjectName("HltbBadge")
         self.hltbBadge.setStyleSheet(
             "background-color: #0284c7; color: #ffffff; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
         )
 
-        heroHeader.addWidget(headerText)
+        heroHeader.addWidget(self.heroHeaderLabel)
         heroHeader.addStretch()
         heroHeader.addWidget(self.hltbBadge)
         layout.addLayout(heroHeader)
@@ -530,140 +531,59 @@ class HeroCardWidget(QFrame):
 
         layout.addWidget(filterCard)
 
-        # =====================================================================
-        # 4. Collapsible Drawer: Ferramentas de Live
-        # =====================================================================
-        self.btnToggleLiveTools = QPushButton("🎥 Ferramentas de Live ▸")
-        self.btnToggleLiveTools.setProperty("class", "ActionHubBtn")
-        self.btnToggleLiveTools.setCheckable(True)
-        self.btnToggleLiveTools.setChecked(False)
-        self.btnToggleLiveTools.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnToggleLiveTools.toggled.connect(self._onToggleLiveTools)
-        layout.addWidget(self.btnToggleLiveTools)
-
-        self.liveToolsContainer, lt_layout = self._make_section_card("")
-        liveGrid = QGridLayout()
-        liveGrid.setSpacing(6)
-
-        self.btnRecordHeroLive = QPushButton("🔴 Gravar Live")
-        self.btnRecordHeroLive.setProperty("class", "ActionHubBtn")
-        self.btnRecordHeroLive.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnRecordHeroLive.setToolTip("Registra este jogo no histórico de transmissões")
-        self.btnRecordHeroLive.clicked.connect(self.onRecordCurrentHeroLive)
-
-        self.btnSocialCard = QPushButton("📸 Card Social")
-        self.btnSocialCard.setProperty("class", "ActionHubBtn")
-        self.btnSocialCard.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnSocialCard.setToolTip("Gera imagem promocional para redes e live")
-        self.btnSocialCard.clicked.connect(self.onGenerateSocialCard)
-
-        self.btnLiveBingo = QPushButton("🎯 Bingo Live")
-        self.btnLiveBingo.setProperty("class", "ActionHubBtn")
-        self.btnLiveBingo.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnLiveBingo.setToolTip("Cartela interativa de Bingo da Live")
-        self.btnLiveBingo.clicked.connect(self.onOpenLiveBingo)
-
-        self.btnLiveChallenge = QPushButton("💀 Desafio")
-        self.btnLiveChallenge.setProperty("class", "ActionHubBtn")
-        self.btnLiveChallenge.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnLiveChallenge.setToolTip("Sorteia um desafio ou penalidade ao vivo")
-        self.btnLiveChallenge.clicked.connect(self.onRollLiveChallenge)
-
-        self.btnMysteryMode = QPushButton("🕵️ Misterioso")
-        self.btnMysteryMode.setProperty("class", "ActionHubBtn")
-        self.btnMysteryMode.setCheckable(True)
-        self.btnMysteryMode.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnMysteryMode.setToolTip("Modo Suspense: oculta a capa e título até revelar")
-        self.btnMysteryMode.clicked.connect(self.onToggleMysteryMode)
-
-        self.btnBackupSave = QPushButton("💾 Backup")
-        self.btnBackupSave.setProperty("class", "ActionHubBtn")
-        self.btnBackupSave.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnBackupSave.setToolTip("Criar backup compactado .zip instantâneo dos saves")
-        self.btnBackupSave.clicked.connect(self.onBackupCurrentSave)
-
-        liveGrid.addWidget(self.btnRecordHeroLive, 0, 0)
-        liveGrid.addWidget(self.btnSocialCard, 0, 1)
-        liveGrid.addWidget(self.btnLiveBingo, 1, 0)
-        liveGrid.addWidget(self.btnLiveChallenge, 1, 1)
-        liveGrid.addWidget(self.btnMysteryMode, 2, 0)
-        liveGrid.addWidget(self.btnBackupSave, 2, 1)
-
-        # Consolidated new live tools (moved out of the cramped header toolbar)
-        btnNightChallenge = QPushButton("🎯 Bounty / Desafio")
-        btnNightChallenge.setProperty("class", "ActionHubBtn")
-        btnNightChallenge.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnNightChallenge.setToolTip("Sorteia um desafio/restrição e envia ao overlay do OBS")
-        btnNightChallenge.clicked.connect(lambda: self.dashboard._openNightChallenge() if hasattr(self.dashboard, '_openNightChallenge') else None)
-
-        btnWheelPoll = QPushButton("📊 Enquete Roleta")
-        btnWheelPoll.setProperty("class", "ActionHubBtn")
-        btnWheelPoll.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnWheelPoll.setToolTip("Envia 3 jogos da roleta para enquete no overlay OBS")
-        btnWheelPoll.clicked.connect(lambda: self.dashboard._launchWheelPoll() if hasattr(self.dashboard, '_launchWheelPoll') else None)
-
-        btnMarathon = QPushButton("📋 Maratona")
-        btnMarathon.setProperty("class", "ActionHubBtn")
-        btnMarathon.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnMarathon.setToolTip("Gerencia fila/playlist de até 8 jogos da live")
-        btnMarathon.clicked.connect(lambda: self.dashboard._openMarathonQueue() if hasattr(self.dashboard, '_openMarathonQueue') else None)
-
-        btnDiary = QPushButton("📝 Diário Caçada")
-        btnDiary.setProperty("class", "ActionHubBtn")
-        btnDiary.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnDiary.setToolTip("Registra nota, status e comentário rápido no banco")
-        btnDiary.clicked.connect(lambda: self.dashboard._openHuntDiary() if hasattr(self.dashboard, '_openHuntDiary') else None)
-
-        btnStartingSoon = QPushButton("🐺 Em Breve (F9)")
-        btnStartingSoon.setProperty("class", "ActionHubBtn")
-        btnStartingSoon.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnStartingSoon.setToolTip("Abre tela de contagem regressiva com lobo 3D (F9)")
-        btnStartingSoon.clicked.connect(lambda: self.dashboard.toggleStartingSoon() if hasattr(self.dashboard, 'toggleStartingSoon') else None)
-
-        btnPreLive = QPushButton("✅ Check Pré-Live")
-        btnPreLive.setProperty("class", "ActionHubBtn")
-        btnPreLive.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnPreLive.setToolTip("Verifica OBS, LIVE SAFE, overlay, áudio, controle e LaunchBox")
-        btnPreLive.clicked.connect(lambda: self.dashboard._openPreLiveCheck() if hasattr(self.dashboard, '_openPreLiveCheck') else None)
-
-        btnReloadCover = QPushButton("🔄 Recarregar Capa")
-        btnReloadCover.setProperty("class", "ActionHubBtn")
-        btnReloadCover.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnReloadCover.setToolTip("Limpa cache deste jogo e busca a capa novamente")
-        btnReloadCover.clicked.connect(lambda: self.dashboard._reloadCurrentCover() if hasattr(self.dashboard, '_reloadCurrentCover') else None)
-
-        btnManual = QPushButton("📖 Manual eXoDOS")
-        btnManual.setProperty("class", "ActionHubBtn")
-        btnManual.setCursor(Qt.CursorShape.PointingHandCursor)
-        btnManual.setToolTip("Abre o manual PDF do jogo no LaunchBox/eXoDOS")
-        btnManual.clicked.connect(lambda: self.dashboard._openCurrentManual() if hasattr(self.dashboard, '_openCurrentManual') else None)
-
-        liveGrid.addWidget(btnNightChallenge, 3, 0)
-        liveGrid.addWidget(btnWheelPoll, 3, 1)
-        liveGrid.addWidget(btnMarathon, 4, 0)
-        liveGrid.addWidget(btnDiary, 4, 1)
-        liveGrid.addWidget(btnStartingSoon, 5, 0)
-        liveGrid.addWidget(btnPreLive, 5, 1)
-        liveGrid.addWidget(btnReloadCover, 6, 0)
-        liveGrid.addWidget(btnManual, 6, 1)
-
-        lt_layout.addLayout(liveGrid)
-
-        self.btnChatBot = QPushButton("💬 Conectar Bot Twitch")
-        self.btnChatBot.setProperty("class", "ActionHubBtn")
-        self.btnChatBot.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnChatBot.setToolTip("Conecta ao chat da Twitch para votação em tempo real")
-        self.btnChatBot.clicked.connect(self.onToggleChatBot)
-        lt_layout.addWidget(self.btnChatBot)
-
-        self.liveToolsContainer.hide()
-        layout.addWidget(self.liveToolsContainer)
-
+        # Ferramentas de Live moved to dedicated sidebar page (LiveToolsView)
         layout.addStretch()
 
     def _onToggleLiveTools(self, checked: bool):
-        self.liveToolsContainer.setVisible(checked)
-        self.btnToggleLiveTools.setText("🎥 Ferramentas de Live ▾" if checked else "🎥 Ferramentas de Live ▸")
+        from aesgard.i18n import t
+        if hasattr(self, 'liveToolsContainer'):
+            self.liveToolsContainer.setVisible(checked)
+        if hasattr(self, 'btnToggleLiveTools'):
+            self.btnToggleLiveTools.setText(t("hero.live_tools_open") if checked else t("hero.live_tools_closed"))
+
+    def retranslateUi(self):
+        from aesgard.i18n import t
+        if hasattr(self, 'heroHeaderLabel'):
+            self.heroHeaderLabel.setText(t("hero.header"))
+        if hasattr(self, 'btnReroll'):
+            self.btnReroll.setText(t("hero.reroll"))
+        if hasattr(self, 'btnHeroIntel'):
+            self.btnHeroIntel.setText(t("hero.intel_btn"))
+        if hasattr(self, 'btnCuratorPitch'):
+            self.btnCuratorPitch.setText(t("hero.why_play"))
+        if hasattr(self, 'comboRating') and self.comboRating.count() > 0:
+            self.comboRating.setItemText(0, t("hero.no_rating"))
+        if hasattr(self, 'installBadge'):
+            cur = getattr(self.dashboard, 'currentChoice', None)
+            if cur:
+                info = findGameInfo(cur)
+                is_inst = bool(info[6]) if (info and len(info) >= 7) else True
+                self.installBadge.setText(t("hero.installed_badge") if is_inst else t("hero.uninstalled_badge"))
+        if hasattr(self, 'btnOpenFolder'):
+            self.btnOpenFolder.setText(t("hero.open_folder"))
+        if hasattr(self, 'editTags'):
+            self.editTags.setPlaceholderText(t("hero.tags_placeholder"))
+        if hasattr(self, 'comboRerollFilter'):
+            filter_keys = [
+                "hero.filter_all", "hero.filter_installed", "hero.filter_uninstalled",
+                "hero.filter_favorites", "hero.filter_playing", "hero.filter_acclaimed",
+                "hero.filter_consoles", "hero.filter_playnite", "hero.filter_exodos",
+                "hero.filter_links", "hero.filter_local", "hero.filter_short",
+                "hero.filter_medium", "hero.filter_long", "hero.filter_zen",
+                "hero.filter_adrenaline", "hero.filter_horror", "hero.filter_story",
+                "hero.filter_retro", "hero.filter_strategy",
+            ]
+            idx = self.comboRerollFilter.currentIndex()
+            self.comboRerollFilter.blockSignals(True)
+            for i, fk in enumerate(filter_keys):
+                if i < self.comboRerollFilter.count():
+                    self.comboRerollFilter.setItemText(i, t(fk))
+            if 0 <= idx < self.comboRerollFilter.count():
+                self.comboRerollFilter.setCurrentIndex(idx)
+            self.comboRerollFilter.blockSignals(False)
+        cur = getattr(self.dashboard, 'currentChoice', None)
+        if cur:
+            self.updateHeroDisplay(cur)
 
     def _onUserMetaChanged(self):
         target = getattr(self.dashboard, 'currentChoice', None)
@@ -717,8 +637,9 @@ class HeroCardWidget(QFrame):
             self.imageLabel.mousePressEvent = lambda e: self.onRevealMysteryGame()
             self.gameTitleLabel.mousePressEvent = lambda e: self.onRevealMysteryGame()
 
-            self.btnMysteryMode.setChecked(True)
-            self.btnMysteryMode.setText("👁️ Revelar Jogo")
+            if hasattr(self, 'btnMysteryMode'):
+                self.btnMysteryMode.setChecked(True)
+                self.btnMysteryMode.setText("👁️ Revelar Jogo")
             update_overlay_game("❓ Jogo Misterioso", "???", "??h")
             return
 
@@ -728,8 +649,9 @@ class HeroCardWidget(QFrame):
         self.imageLabel.mousePressEvent = None
         self.gameTitleLabel.mousePressEvent = None
 
-        self.btnMysteryMode.setChecked(False)
-        self.btnMysteryMode.setText("🕵️ Misterioso")
+        if hasattr(self, 'btnMysteryMode'):
+            self.btnMysteryMode.setChecked(False)
+            self.btnMysteryMode.setText("🕵️ Misterioso")
 
         self.platformBadge.setText(platform.upper())
         self.platformBadge.setStyleSheet(
@@ -810,9 +732,10 @@ class HeroCardWidget(QFrame):
         installed = info[6] if (info and len(info) >= 7) else 1
         is_installed = bool(installed)
 
-        status_text = "Zerado ✔" if finished else "Em aberto"
-        fav_text = " • ⭐ Favorito" if fav else ""
-        inst_text = " • ✔ Instalado" if is_installed else " • ⏳ Não Instalado"
+        from aesgard.i18n import t as _t
+        status_text = _t("hero.status_finished") if finished else _t("hero.status_open")
+        fav_text = _t("hero.fav_inline") if fav else ""
+        inst_text = _t("hero.inst_inline") if is_installed else _t("hero.uninst_inline")
         lb_extra = ""
         if gameEntry and ("exodos" in gameEntry.lower() or gameEntry.lower().startswith("exodos:")):
             try:
@@ -830,20 +753,23 @@ class HeroCardWidget(QFrame):
                         lb_extra = " • " + " · ".join(parts_lb)
             except Exception:
                 pass
-        self.gameStatsLabel.setText(f"Vezes jogado: {times_played}x • Status: {status_text}{fav_text}{inst_text}{lb_extra}")
+        self.gameStatsLabel.setWordWrap(True)
+        self.gameStatsLabel.setText(
+            _t("hero.stats_line", times=times_played, status=status_text, fav=fav_text, inst=inst_text, extra=lb_extra)
+        )
 
         if fav:
-            self.btnFavorite.setText("⭐ Favorito")
+            self.btnFavorite.setText(_t("hero.favorited"))
             self.btnFavorite.setStyleSheet("background-color: #451a03; color: #fbbf24; border: 1px solid #f59e0b; font-weight: bold;")
         else:
-            self.btnFavorite.setText("⭐ Favoritar")
+            self.btnFavorite.setText(_t("hero.favorite"))
             self.btnFavorite.setStyleSheet("")
 
         if finished:
-            self.btnFinish.setText("✔ Zerado")
+            self.btnFinish.setText(_t("hero.finished"))
             self.btnFinish.setStyleSheet("background-color: #064e3b; color: #34d399; border: 1px solid #10b981; font-weight: bold;")
         else:
-            self.btnFinish.setText("✔ Zerar")
+            self.btnFinish.setText(_t("hero.finish"))
             self.btnFinish.setStyleSheet("")
 
         if is_installed:
@@ -871,7 +797,7 @@ class HeroCardWidget(QFrame):
             self.installBadge.setStyleSheet(
                 "background-color: #6366f1; color: #ffffff; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
             )
-            self.btnPlay.setText("📥  INSTALAR JOGO")
+            self.btnPlay.setText(_t("hero.install"))
             self.btnPlay.setStyleSheet("""
                 QPushButton#BtnPlay {
                     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #4f46e5, stop:0.5 #6366f1, stop:1 #818cf8);
@@ -942,7 +868,8 @@ class HeroCardWidget(QFrame):
                 )
                 update_overlay_game(display_name, platform, f"~{hours:.1f}h")
                 return
-        self.hltbBadge.setText("⏱️ Não encontrado")
+        from aesgard.i18n import t as _t
+        self.hltbBadge.setText(_t("hero.hltb_not_found"))
         self.hltbBadge.setStyleSheet(
             "background-color: #334155; color: #94a3b8; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
         )
@@ -1295,8 +1222,9 @@ class HeroCardWidget(QFrame):
         bot = get_chat_bot()
         if bot.is_connected():
             bot.stop_bot()
-            self.btnChatBot.setText("💬 Bot Twitch")
-            self.btnChatBot.setStyleSheet("")
+            if hasattr(self, 'btnChatBot'):
+                self.btnChatBot.setText("💬 Bot Twitch")
+                self.btnChatBot.setStyleSheet("")
             QMessageBox.information(self, "Bot Desconectado", "Bot da Twitch desconectado com sucesso.")
             return
 
@@ -1332,8 +1260,9 @@ class HeroCardWidget(QFrame):
         bot.status_changed.connect(self._on_bot_status_changed)
 
         bot.start_bot(clean_channel)
-        self.btnChatBot.setText(f"🟢 #{clean_channel[:10]}")
-        self.btnChatBot.setStyleSheet("""
+        if hasattr(self, 'btnChatBot'):
+            self.btnChatBot.setText(f"🟢 #{clean_channel[:10]}")
+            self.btnChatBot.setStyleSheet("""
             QPushButton {
                 background-color: #065f46;
                 border: 1px solid #10b981;
@@ -1354,5 +1283,6 @@ class HeroCardWidget(QFrame):
 
     def _on_bot_status_changed(self, connected: bool, msg: str):
         if not connected and hasattr(self, 'btnChatBot'):
-            self.btnChatBot.setText("💬 Bot Twitch")
-            self.btnChatBot.setStyleSheet("")
+            if hasattr(self, 'btnChatBot'):
+                self.btnChatBot.setText("💬 Bot Twitch")
+                self.btnChatBot.setStyleSheet("")

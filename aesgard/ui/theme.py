@@ -60,10 +60,15 @@ class ThemedCentralWidget(QWidget):
         super().__init__(parent)
         self.bgPixmap: Optional[QPixmap] = None
         self.bgOpacity: float = 0.22
+        self._isLight: bool = False
 
     def setBackground(self, pixmap: Optional[QPixmap], opacity: float):
         self.bgPixmap = pixmap
         self.bgOpacity = max(0.0, min(1.0, float(opacity)))
+        self.update()
+
+    def setThemeMode(self, mode: str):
+        self._isLight = (mode or "dark").strip().lower() == "light"
         self.update()
 
     def paintEvent(self, event):
@@ -71,8 +76,11 @@ class ThemedCentralWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
 
-        # 1. Base deep Yukon night background
-        painter.fillRect(self.rect(), QColor("#070d14"))
+        # 1. Base background (Pastel Arctic Light vs deep Yukon night)
+        if self._isLight:
+            painter.fillRect(self.rect(), QColor("#e8f0f9"))
+        else:
+            painter.fillRect(self.rect(), QColor("#070d14"))
 
         # 2. Draw background image if set
         if self.bgPixmap and not self.bgPixmap.isNull() and self.bgOpacity > 0.001:
@@ -83,14 +91,20 @@ class ThemedCentralWidget(QWidget):
             )
             x = (self.width() - scaled.width()) // 2
             y = (self.height() - scaled.height()) // 2
-            painter.setOpacity(self.bgOpacity)
+            painter.setOpacity(self.bgOpacity * (0.55 if self._isLight else 1.0))
             painter.drawPixmap(x, y, scaled)
 
             # 3. Vignette & contrast overlay
             painter.setOpacity(1.0)
             grad = QLinearGradient(0, 0, 0, self.height())
-            grad.setColorAt(0.0, QColor(7, 13, 20, 205))
-            grad.setColorAt(0.28, QColor(7, 13, 20, 140))
-            grad.setColorAt(0.72, QColor(7, 13, 20, 160))
-            grad.setColorAt(1.0, QColor(7, 13, 20, 235))
+            if self._isLight:
+                grad.setColorAt(0.0, QColor(232, 240, 249, 220))
+                grad.setColorAt(0.28, QColor(235, 242, 250, 170))
+                grad.setColorAt(0.72, QColor(232, 240, 249, 185))
+                grad.setColorAt(1.0, QColor(226, 236, 247, 235))
+            else:
+                grad.setColorAt(0.0, QColor(7, 13, 20, 205))
+                grad.setColorAt(0.28, QColor(7, 13, 20, 140))
+                grad.setColorAt(0.72, QColor(7, 13, 20, 160))
+                grad.setColorAt(1.0, QColor(7, 13, 20, 235))
             painter.fillRect(self.rect(), grad)
