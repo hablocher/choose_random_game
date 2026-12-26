@@ -743,6 +743,33 @@ class ConfigDialog(QDialog):
         self.chkWheelOnlyInstalledDefault = QCheckBox("Iniciar Roda das Presas com '✔ Só instalados' marcado")
         rLayout.addWidget(self.chkWheelOnlyInstalledDefault)
 
+        hkRow = QHBoxLayout()
+        hkRow.addWidget(QLabel("⌨️ Atalhos (F9 / F10 / F11 / Giro):"))
+        self.txtHkSoon = QLineEdit()
+        self.txtHkSoon.setFixedWidth(68)
+        self.txtHkCurtain = QLineEdit()
+        self.txtHkCurtain.setFixedWidth(68)
+        self.txtHkFull = QLineEdit()
+        self.txtHkFull.setFixedWidth(68)
+        self.txtHkSpin = QLineEdit()
+        self.txtHkSpin.setFixedWidth(84)
+        hkRow.addWidget(self.txtHkSoon)
+        hkRow.addWidget(self.txtHkCurtain)
+        hkRow.addWidget(self.txtHkFull)
+        hkRow.addWidget(self.txtHkSpin)
+        hkRow.addStretch()
+        rLayout.addLayout(hkRow)
+
+        soonRow = QHBoxLayout()
+        soonRow.addWidget(QLabel("🐺 Iniciando em Breve (minutos):"))
+        self.spinSoonMinutes = QSpinBox()
+        self.spinSoonMinutes.setRange(1, 60)
+        self.spinSoonMinutes.setMinimumWidth(115)
+        self.spinSoonMinutes.setMinimumHeight(34)
+        soonRow.addWidget(self.spinSoonMinutes)
+        soonRow.addStretch()
+        rLayout.addLayout(soonRow)
+
         layout.addWidget(grpRoulette)
 
         # Web Overlay for OBS Studio
@@ -1226,6 +1253,11 @@ class ConfigDialog(QDialog):
                 self.cmbScreensaver.setCurrentIndex(idx)
                 break
         self.chkWheelOnlyInstalledDefault.setChecked(getattr(cfg, 'wheelOnlyInstalledDefault', True))
+        self.txtHkSoon.setText(getattr(cfg, 'hotkeyStartingSoon', 'F9'))
+        self.txtHkCurtain.setText(getattr(cfg, 'hotkeyCurtain', 'F10'))
+        self.txtHkFull.setText(getattr(cfg, 'hotkeyFullscreen', 'F11'))
+        self.txtHkSpin.setText(getattr(cfg, 'hotkeySpin', 'Space'))
+        self.spinSoonMinutes.setValue(int(getattr(cfg, 'startingSoonMinutes', 5)))
         self.txtWheelMusic.setText(getattr(cfg, 'wheelMusicPath', 'assets/sounds/roletrando.wav'))
         
         chroma = getattr(cfg, 'streamerOverlayChromaKey', 'dark')
@@ -1295,8 +1327,15 @@ class ConfigDialog(QDialog):
                 "wheelMaxFlyers": str(self.spinMaxFlyers.value()),
                 "wheelScreensaver": self._screensaver_modes[self.cmbScreensaver.currentIndex()][0],
                 "wheelOnlyInstalledDefault": str(self.chkWheelOnlyInstalledDefault.isChecked()),
+                "startingSoonMinutes": str(self.spinSoonMinutes.value()),
                 "wheelMusicPath": self.txtWheelMusic.text().strip() or "assets/sounds/roletrando.wav",
-                "overlayChromaKey": self.comboChroma.currentText().split()[0]
+                "overlayChromaKey": self.comboChroma.currentText().split()[0],
+            },
+            "HOTKEYS": {
+                "startingSoon": self.txtHkSoon.text().strip() or "F9",
+                "curtain": self.txtHkCurtain.text().strip() or "F10",
+                "fullscreen": self.txtHkFull.text().strip() or "F11",
+                "spin": self.txtHkSpin.text().strip() or "Space",
             },
             "UI": {
                 "startFullscreen": str(self.chkStartFullscreen.isChecked()),

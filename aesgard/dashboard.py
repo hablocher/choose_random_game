@@ -1208,10 +1208,16 @@ class GamingDashboard(QMainWindow):
         raw = str(gameEntry or "").lower()
         if getattr(self.config, 'gamepadAutoEnable', True) and (raw.startswith("exodos:") or "dosbox" in raw):
             try:
-                from aesgard.gamepad_mapper import get_gamepad_mapper
+                from aesgard.gamepad_mapper import get_gamepad_mapper, load_profile_for_game
                 mapper = get_gamepad_mapper()
-                if not mapper.is_running():
+                per_game = load_profile_for_game(gameEntry)
+                if per_game:
                     mapper.reload_profile(deadzone=getattr(self.config, 'gamepadDeadzone', 0.35))
+                    mapper.button_map = dict(per_game)
+                    logger.info(f"[GAMEPAD] Loaded per-game profile for '{formatDisplayName(gameEntry)}'.")
+                if not mapper.is_running():
+                    if not per_game:
+                        mapper.reload_profile(deadzone=getattr(self.config, 'gamepadDeadzone', 0.35))
                     mapper.start()
                     if hasattr(self, 'btnGamepad'):
                         self.btnGamepad.setChecked(True)
@@ -1505,7 +1511,10 @@ class GamingDashboard(QMainWindow):
 
     def _openNightChallenge(self):
         from aesgard.live_features import NightChallengeDialog
-        NightChallengeDialog(self).exec()
+        from aesgard.i18n import apply_dialog_theme
+        dlg = NightChallengeDialog(self)
+        apply_dialog_theme(dlg, self.config)
+        dlg.exec()
 
     def _launchWheelPoll(self):
         from aesgard.live_features import launch_poll_from_candidates
@@ -1523,19 +1532,28 @@ class GamingDashboard(QMainWindow):
 
     def _openMarathonQueue(self):
         from aesgard.live_features import MarathonQueueDialog
-        MarathonQueueDialog(self, self._marathonQueue, self).exec()
+        from aesgard.i18n import apply_dialog_theme
+        dlg = MarathonQueueDialog(self, self._marathonQueue, self)
+        apply_dialog_theme(dlg, self.config)
+        dlg.exec()
 
     def _openHuntDiary(self):
         from aesgard.live_features import HuntDiaryDialog
+        from aesgard.i18n import apply_dialog_theme
         target = getattr(self, 'lastDrawnGame', None) or self.currentChoice
         if not target:
             QMessageBox.information(self, "Diário", "Nenhum jogo selecionado no momento.")
             return
-        HuntDiaryDialog(target, self).exec()
+        dlg = HuntDiaryDialog(target, self)
+        apply_dialog_theme(dlg, self.config)
+        dlg.exec()
 
     def _openPreLiveCheck(self):
         from aesgard.live_features import PreLiveCheckDialog
-        PreLiveCheckDialog(self.config, self).exec()
+        from aesgard.i18n import apply_dialog_theme
+        dlg = PreLiveCheckDialog(self.config, self)
+        apply_dialog_theme(dlg, self.config)
+        dlg.exec()
 
     def _reloadCurrentCover(self):
         from aesgard.live_features import reload_game_cover
@@ -1667,12 +1685,16 @@ class GamingDashboard(QMainWindow):
 
     def onOpenAnalytics(self):
         get_sound_manager().play("click")
+        from aesgard.i18n import apply_dialog_theme
         dlg = AnalyticsDialog(self.content, self)
+        apply_dialog_theme(dlg, self.config)
         dlg.exec()
 
     def onOpenAchievements(self):
         get_sound_manager().play("click")
+        from aesgard.i18n import apply_dialog_theme
         dlg = AchievementsDialog(self)
+        apply_dialog_theme(dlg, self.config)
         dlg.exec()
 
     def onToggleSound(self):

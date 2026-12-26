@@ -305,9 +305,38 @@ class HeroCardWidget(QFrame):
         self.revealOverlay = HeroRevealEffectWidget(imgFrame)
         self.revealOverlay.setGeometry(0, 0, cover_w + 8, cover_h + 8)
 
-        # 3D spinning cube overlay shown while rolling Presa Sorteada
+        # 3D spinning wolf overlay shown while rolling Presa Sorteada
         self.cubeSpinner = HeroCubeSpinnerWidget(imgFrame)
         self.cubeSpinner.setGeometry(0, 0, cover_w + 8, cover_h + 8)
+
+        # Compact eXoDOS/LaunchBox screenshot carousel bar (shown only when screenshots exist)
+        self._carousel_paths = []
+        self._carousel_cover_pix = None
+        self._carousel_idx = -1  # -1 = main cover
+        self.carouselBar = QWidget()
+        cbar = QHBoxLayout(self.carouselBar)
+        cbar.setContentsMargins(0, 0, 0, 0)
+        cbar.setSpacing(6)
+        self.btnPrevShot = QPushButton("◀")
+        self.btnPrevShot.setFixedSize(28, 22)
+        self.btnPrevShot.setObjectName("BtnSecondary")
+        self.btnPrevShot.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnPrevShot.clicked.connect(lambda: self._step_carousel(-1))
+        self.lblShotCounter = QLabel("Capa")
+        self.lblShotCounter.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lblShotCounter.setStyleSheet("color: #94a3b8; font-size: 10px;")
+        self.btnNextShot = QPushButton("▶")
+        self.btnNextShot.setFixedSize(28, 22)
+        self.btnNextShot.setObjectName("BtnSecondary")
+        self.btnNextShot.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnNextShot.clicked.connect(lambda: self._step_carousel(1))
+        cbar.addStretch()
+        cbar.addWidget(self.btnPrevShot)
+        cbar.addWidget(self.lblShotCounter)
+        cbar.addWidget(self.btnNextShot)
+        cbar.addStretch()
+        self.carouselBar.hide()
+        layout.addWidget(self.carouselBar)
 
         # Title + Badges + Meta Stats
         self.gameTitleLabel = QLabel("Nome do Jogo")
@@ -824,11 +853,44 @@ class HeroCardWidget(QFrame):
             cover_h = max(240, int(getattr(cfg, 'uiCoverHeight', 160) if cfg else 160))
             pix = QPixmap.fromImage(qim).scaled(cover_w, cover_h, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self.imageLabel.setPixmap(pix)
+            self._carousel_cover_pix = pix
+            self._carousel_idx = -1
+            self._carousel_paths = []
+            if gameEntry and ("exodos" in gameEntry.lower() or gameEntry.lower().startswith("exodos:")):
+                try:
+                    from aesgard.launchbox import findLaunchBoxScreenshots
+                    self._carousel_paths = findLaunchBoxScreenshots(gameEntry, cfg, max_count=4)
+                except Exception:
+                    self._carousel_paths = []
+            if hasattr(self, "carouselBar"):
+                self.carouselBar.setVisible(bool(self._carousel_paths))
+                self.lblShotCounter.setText(f"Capa (1/{1 + len(self._carousel_paths)})")
             if hasattr(self.dashboard, 'overlayWindow') and self.dashboard.overlayWindow and self.dashboard.overlayWindow.isVisible():
                 self.dashboard.overlayWindow.updateGame(display_name, pix, platform)
             update_overlay_game(display_name, platform, overlay_hltb)
         except Exception as e:
             logger.warning(f"Error rendering icon in dashboard: {e}")
+
+    def _step_carousel(self, delta: int):
+        total = 1 + len(getattr(self, "_carousel_paths", []))
+        if total <= 1:
+            return
+        cur_pos = self._carousel_idx + 1  # 0 = cover, 1..N = screenshots
+        new_pos = (cur_pos + delta) % total
+        self._carousel_idx = new_pos - 1
+        cfg = getattr(self.dashboard, 'config', None)
+        cw = max(240, int(getattr(cfg, 'uiCoverWidth', 160) if cfg else 160))
+        ch = max(240, int(getattr(cfg, 'uiCoverHeight', 160) if cfg else 160))
+        if self._carousel_idx < 0:
+            if self._carousel_cover_pix is not None:
+                self.imageLabel.setPixmap(self._carousel_cover_pix)
+            self.lblShotCounter.setText(f"Capa (1/{total})")
+        else:
+            p = self._carousel_paths[self._carousel_idx]
+            pm = QPixmap(p)
+            if not pm.isNull():
+                self.imageLabel.setPixmap(pm.scaled(cw, ch, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
+            self.lblShotCounter.setText(f"Shot ({new_pos + 1}/{total})")
 
     def _apply_steam_ui(self, data):
         pct = (data or {}).get("positive_pct", -1)

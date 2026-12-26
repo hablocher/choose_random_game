@@ -348,6 +348,33 @@ def build_qt_palette(mode: str):
     return pal
 
 
+def apply_dialog_theme(dlg, config=None):
+    """Applies active Dark / Pastel Light theme and UI language to any modal dialog."""
+    if dlg is None:
+        return
+    mode = "dark"
+    if config is not None:
+        mode = (getattr(config, "themeMode", "dark") or "dark").strip().lower()
+    elif dlg.parent() is not None and getattr(dlg.parent(), "config", None) is not None:
+        mode = (getattr(dlg.parent().config, "themeMode", "dark") or "dark").strip().lower()
+    try:
+        dlg.setPalette(build_qt_palette(mode))
+        if not hasattr(dlg, "_base_dlg_qss"):
+            dlg._base_dlg_qss = dlg.styleSheet() or ""
+        if mode == "light":
+            dlg.setStyleSheet(transform_qss_to_pastel_light(dlg._base_dlg_qss))
+            apply_pastel_theme_to_tree(dlg, "light")
+        else:
+            dlg.setStyleSheet(dlg._base_dlg_qss)
+            apply_pastel_theme_to_tree(dlg, "dark")
+    except Exception:
+        pass
+    try:
+        translate_widget_tree(dlg, get_language())
+    except Exception:
+        pass
+
+
 def apply_pastel_theme_to_tree(root, mode: str):
     """
     Walks child widgets under `root` and converts inline dark hex and rgba() stylesheets
