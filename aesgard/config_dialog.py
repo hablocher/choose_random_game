@@ -1183,9 +1183,9 @@ class ConfigDialog(QDialog):
             from aesgard.database import previewRebuildFromSources
             items = scanAllSources(self.config, includeUninstalled=True)
             preview = previewRebuildFromSources(items)
-            return {"items": items, "preview": preview}
+            return {"success": True, "items": items, "preview": preview}
 
-        self._rebuild_worker = WorkerThread(_do_scan_preview)
+        self._rebuild_worker = ConfigActionWorker(_do_scan_preview)
         self._rebuild_worker.finished.connect(self._onRebuildPreviewReady)
         self._rebuild_worker.start()
 
@@ -1199,9 +1199,8 @@ class ConfigDialog(QDialog):
             QMessageBox.warning(self, "Reconstrução do Banco", err)
             return
 
-        payload = res.get("result") or {}
-        items = payload.get("items") or []
-        p = payload.get("preview") or {}
+        items = res.get("items") or []
+        p = res.get("preview") or {}
 
         msg = (
             f"<b>Preview da Reconstrução do Banco</b><br><br>"
@@ -1231,40 +1230,48 @@ class ConfigDialog(QDialog):
 
         def _do_rebuild():
             from aesgard.database import rebuildDatabaseFromSources
-            return rebuildDatabaseFromSources(items, create_backup=True, vacuum=True)
+            r = rebuildDatabaseFromSources(items, create_backup=True, vacuum=True)
+            if r.get("error"):
+                return {"success": False, "error": r["error"]}
+            r["success"] = True
+            return r
 
-        self._rebuild_exec_worker = WorkerThread(_do_rebuild)
+        self._rebuild_exec_worker = ConfigActionWorker(_do_rebuild)
         self._rebuild_exec_worker.finished.connect(self._onRebuildFinished)
         self._rebuild_exec_worker.start()
 
     def _onRebuildFinished(self, res: dict):
         self.btnDoRebuild.setEnabled(True)
         self.btnDoRebuild.setText("🏗️ Reconstruir Banco (Preview)")
-        if not res.get("success") or (res.get("result") or {}).get("error"):
-            err = (res.get("result") or {}).get("error") or res.get("error", "Erro na reconstrução.")
+        if not res.get("success") or res.get("error"):
+            err = res.get("error", "Erro na reconstrução.")
             self.lblMaintenanceStatus.setText(f"❌ {err}")
             self.lblMaintenanceStatus.setStyleSheet("color: #f87171; font-size: 11px; font-weight: bold;")
             QMessageBox.warning(self, "Reconstrução do Banco", err)
             return
 
-        r = res.get("result") or {}
-        bkp = r.get("backup_path") or "(não criado)"
+        bkp = res.get("backup_path") or "(não criado)"
         self.lblMaintenanceStatus.setText(
-            f"✅ Banco reconstruído: +{r.get('new_count', 0)} novos, "
-            f"{r.get('restored_count', 0)} restaurados, "
-            f"{r.get('soft_delete_count', 0)} removidos logicamente."
+            f"✅ Banco reconstruído: +{res.get('new_count', 0)} novos, "
+            f"{res.get('restored_count', 0)} restaurados, "
+            f"{res.get('soft_delete_count', 0)} removidos logicamente."
         )
         self.lblMaintenanceStatus.setStyleSheet("color: #10b981; font-size: 11px; font-weight: bold;")
-        if self.parent() and hasattr(self.parent(), 'onCleanDatabase'):
-            self.parent().onCleanDatabase()
+        if self.dashboard:
+            if hasattr(self.dashboard, 'refreshStats'):
+                self.dashboard.refreshStats()
+            if hasattr(self.dashboard, 'refreshTable'):
+                self.dashboard.refreshTable()
+            if hasattr(self.dashboard, 'refreshGotyTable'):
+                self.dashboard.refreshGotyTable()
         QMessageBox.information(
             self,
             "Reconstrução Concluída",
             f"Banco organizado com sucesso!<br><br>"
-            f"• Novos: <b>{r.get('new_count', 0):,}</b><br>"
-            f"• Atualizados: <b>{r.get('updated_count', 0):,}</b><br>"
-            f"• Restaurados: <b>{r.get('restored_count', 0):,}</b><br>"
-            f"• Removidos logicamente: <b>{r.get('soft_delete_count', 0):,}</b><br>"
+            f"• Novos: <b>{res.get('new_count', 0):,}</b><br>"
+            f"• Atualizados: <b>{res.get('updated_count', 0):,}</b><br>"
+            f"• Restaurados: <b>{res.get('restored_count', 0):,}</b><br>"
+            f"• Removidos logicamente: <b>{res.get('soft_delete_count', 0):,}</b><br>"
             f"• Backup salvo em:<br><code>{bkp}</code>"
         )
 

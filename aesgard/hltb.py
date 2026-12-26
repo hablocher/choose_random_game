@@ -17,6 +17,8 @@ logger = logging.getLogger(__name__)
 _HLTB_MEMORY_CACHE: Dict[str, Dict] = {}
 _HLTB_INITIALIZED = False
 _HLTB_CACHE_LOADED = False
+_HLTB_REMOTE_DISABLED = False
+_HLTB_REMOTE_DISABLED_REASON = ""
 
 # Curated seed durations (title -> (game_name, main_story, main_extra, completionist))
 # Provides instantaneous, accurate duration filters (< 5h, 5-15h, > 25h) out of the box
@@ -339,6 +341,19 @@ def fetch_hltb_data(title: str, timeout: float = 4.0) -> Dict:
             "not_found": True
         }
 
+    global _HLTB_REMOTE_DISABLED, _HLTB_REMOTE_DISABLED_REASON
+    not_found_data = {
+        "game_name": clean,
+        "main_story": 0.0,
+        "main_extra": 0.0,
+        "completionist": 0.0,
+        "url": "",
+        "not_found": True
+    }
+    if _HLTB_REMOTE_DISABLED:
+        _HLTB_MEMORY_CACHE[clean.lower()] = not_found_data
+        return not_found_data
+
     done = threading.Event()
     outcome = {"results": None, "error": None}
 
@@ -356,14 +371,6 @@ def fetch_hltb_data(title: str, timeout: float = 4.0) -> Dict:
     worker.start()
 
     finished = done.wait(timeout=timeout)
-    not_found_data = {
-        "game_name": clean,
-        "main_story": 0.0,
-        "main_extra": 0.0,
-        "completionist": 0.0,
-        "url": "",
-        "not_found": True
-    }
 
     if not finished:
         logger.warning(f"HLTB query timed out after {timeout}s for '{clean}'")
@@ -371,7 +378,17 @@ def fetch_hltb_data(title: str, timeout: float = 4.0) -> Dict:
         return not_found_data
 
     if outcome["error"] is not None:
-        logger.warning(f"Error fetching HLTB data for '{clean}': {outcome['error']}")
+        err = outcome["error"]
+        err_msg = str(err)
+        if "Expecting value" in err_msg or "JSONDecodeError" in type(err).__name__:
+            _HLTB_REMOTE_DISABLED = True
+            _HLTB_REMOTE_DISABLED_REASON = err_msg
+            logger.warning(
+                "HLTB online indisponível (endpoint retornou resposta inválida). "
+                "Buscas remotas desativadas nesta sessão; usando apenas o cache local."
+            )
+        else:
+            logger.warning(f"Error fetching HLTB data for '{clean}': {err}")
         _HLTB_MEMORY_CACHE[clean.lower()] = not_found_data
         return not_found_data
 

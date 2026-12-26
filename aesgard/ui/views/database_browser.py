@@ -12,7 +12,7 @@ from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont, QColor
 
 from aesgard.database import (
-    getGamesList, countGamesList, findGameInfo, setFavorite, setFinished,
+    getGamesList, countGamesList, getSourceSummary, findGameInfo, setFavorite, setFinished,
     softDeleteGames, restoreGames, hardDeleteGames, cleanDeletedWithoutHistory
 )
 from aesgard.ui import formatDisplayName, detectPlatform, getPlatformColor
@@ -105,6 +105,12 @@ class DatabaseBrowserWidget(QFrame):
         topRow.addWidget(self.filterCombo)
 
         layout.addLayout(topRow)
+
+        # 1.5 Per-source summary pills (clickable quick filters)
+        self.sourceSummaryRow = QHBoxLayout()
+        self.sourceSummaryRow.setSpacing(6)
+        self._sourceSummaryButtons = []
+        layout.addLayout(self.sourceSummaryRow)
 
         # 2. Table Widget
         self.table = QTableWidget()
@@ -221,7 +227,65 @@ class DatabaseBrowserWidget(QFrame):
                     names.append(g)
         return names
 
+    def _refreshSourceSummary(self):
+        # Clear previous buttons
+        while self.sourceSummaryRow.count():
+            item = self.sourceSummaryRow.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+        summary = getSourceSummary()
+        label_map = {
+            "playnite": ("🎮 Playnite", "Playnite"),
+            "exodos": ("🕹️ eXoDOS", "eXoDOS"),
+            "link": ("🔗 Atalhos", "Atalhos"),
+            "local": ("📁 Local", "Local"),
+        }
+        total_deleted = 0
+        for s in summary:
+            src = s["source"]
+            total_deleted += s.get("deleted", 0)
+            title, combo_val = label_map.get(src, (src.capitalize(), "Todas as Fontes"))
+            extra = f" • {s['dosbox_active']} DOSBox" if src == "local" and s.get("dosbox_active", 0) > 0 else ""
+            btn = QPushButton(f"{title}: {s['active']:,} ({s['installed']:,} inst.{extra})")
+            btn.setProperty("class", "FilterChip")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setToolTip(
+                f"Fonte: {title}\n"
+                f"Ativos: {s['active']:,} | Instalados: {s['installed']:,} | Não instalados: {s['uninstalled']:,}\n"
+                f"Jogados: {s['played']:,} | Removidos lógicos: {s['deleted']:,}\n"
+                f"Clique para filtrar a tabela."
+            )
+            btn.clicked.connect(lambda _, cv=combo_val: self._applySourcePill(cv))
+            self.sourceSummaryRow.addWidget(btn)
+
+        if total_deleted > 0:
+            btn_del = QPushButton(f"🗑️ Removidos: {total_deleted:,}")
+            btn_del.setProperty("class", "FilterChip")
+            btn_del.setStyleSheet("color: #fca5a5; border-color: #7f1d1d;")
+            btn_del.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_del.setToolTip("Clique para visualizar todos os jogos removidos logicamente.")
+            btn_del.clicked.connect(self._applyDeletedPill)
+            self.sourceSummaryRow.addWidget(btn_del)
+
+        self.sourceSummaryRow.addStretch()
+
+    def _applySourcePill(self, combo_val: str):
+        idx_src = self.sourceCombo.findText(combo_val, Qt.MatchFlag.MatchContains)
+        if idx_src >= 0:
+            self.sourceCombo.setCurrentIndex(idx_src)
+        if self._is_deleted_mode():
+            self.filterCombo.setCurrentIndex(0)
+
+    def _applyDeletedPill(self):
+        self.sourceCombo.setCurrentIndex(0)
+        idx = self.filterCombo.findText("Removidos", Qt.MatchFlag.MatchContains)
+        if idx >= 0:
+            self.filterCombo.setCurrentIndex(idx)
+
     def refreshTable(self):
+        self._refreshSourceSummary()
         query = self.searchBox.text().strip()
         status_filter = self.filterCombo.currentText()
         source_filter = self._get_source_filter()
