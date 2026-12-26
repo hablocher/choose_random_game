@@ -158,6 +158,7 @@ class GotyView(QWidget):
 
         self.gotyTable.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.gotyTable.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.gotyTable.verticalHeader().setVisible(False)
         self.gotyTable.doubleClicked.connect(self.onGotyTableDoubleClicked)
         tLayout.addWidget(self.gotyTable, 1)
 

@@ -135,17 +135,26 @@ try {
     Do-Export -targetDbPath $dbPath
 } catch {
     $err = $_.ToString()
-    if ($err -match "outro processo|used by another process" -and $AutoRestartIfLocked) {
+    if (($err -match "outro processo|used by another process|cannot access the file|não pode acessar o arquivo|lock|LiteDBException") -and $AutoRestartIfLocked) {
         Write-Warning "Playnite está aberto e bloqueando o banco de dados. Tentando exportação rápida..."
-        $playniteProc = Get-Process Playnite.DesktopApp -ErrorAction SilentlyContinue
-        if ($playniteProc) {
+        $playniteProcs = @(Get-Process Playnite.DesktopApp -ErrorAction SilentlyContinue)
+        if ($playniteProcs.Count -gt 0) {
             Write-Host "Fechando Playnite graciosamente para ler banco de dados..." -ForegroundColor Yellow
-            $playniteProc.CloseMainWindow() | Out-Null
-            $closed = $playniteProc.WaitForExit(6000)
-            if (-not $closed) {
-                Stop-Process -Id $playniteProc.Id -Force -ErrorAction SilentlyContinue
-                Start-Sleep -Milliseconds 800
+            foreach ($p in $playniteProcs) {
+                try { $p.CloseMainWindow() | Out-Null } catch {}
             }
+            Start-Sleep -Seconds 1
+            foreach ($p in $playniteProcs) {
+                try {
+                    if (-not $p.HasExited) {
+                        $p.WaitForExit(5000) | Out-Null
+                        if (-not $p.HasExited) {
+                            Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                } catch {}
+            }
+            Start-Sleep -Milliseconds 800
 
             try {
                 Do-Export -targetDbPath $dbPath
@@ -158,9 +167,11 @@ try {
             }
         } else {
             Write-Error "Erro ao acessar banco de dados do Playnite: $_"
+            exit 1
         }
     } else {
         Write-Error "Erro ao exportar jogos do Playnite: $_"
+        exit 1
     }
 }
 
