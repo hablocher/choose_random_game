@@ -891,6 +891,10 @@ def isGameInstalledOnSystem(gameName, config, playniteInstalledIds=None):
     # 3. eXoDOS games
     if gameName.startswith(exodosPrefix):
         target_path = gameName[len(exodosPrefix):]
+        norm_p = target_path.replace("\\", "/").lower()
+        metadata_folder = (getattr(config, 'EXODOSMetadataFolder', '!dos') or '!dos').strip("/\\").lower()
+        if f"/{metadata_folder}/" in norm_p:
+            return (False, False, None)
         if not os.path.isdir(target_path):
             return (False, False, None)
         try:
@@ -956,3 +960,63 @@ def isGameInstalledOnSystem(gameName, config, playniteInstalledIds=None):
         return (False, False, None)
 
     return (False, False, None)
+
+
+def checkSingleGameInstalled(gameName, config=None) -> bool:
+    """
+    Checks live whether a single game has finished installing.
+    - Playnite: queries IsInstalled directly from Playnite LiteDB (read-only).
+    - eXoDOS: checks whether the game's installed folder (outside !dos) exists and has files.
+    - Local / Shortcut: delegates to isGameInstalledOnSystem.
+    """
+    cfg = config or __CONFIG__
+    if isinstance(gameName, (tuple, list)):
+        gameName = gameName[0] if len(gameName) > 0 else ""
+    if not gameName:
+        return False
+
+    if gameName.startswith(PLAYNITE_PREFIX):
+        game_id = gameName.split(":")[-1]
+        from aesgard.playnite import getDefaultPlaynitePath
+        pn_path = getattr(cfg, 'playnitePath', '') or getDefaultPlaynitePath()
+        if pn_path:
+            db_path = os.path.join(pn_path, "library", "games.db")
+            dll_path = os.path.join(pn_path, "LiteDB.dll")
+            if os.path.isfile(db_path) and os.path.isfile(dll_path):
+                ps_cmd = (
+                    f"Add-Type -Path '{dll_path.replace(chr(39), chr(39)*2)}'; "
+                    f"$db = New-Object LiteDB.LiteDatabase('Filename={db_path.replace(chr(39), chr(39)*2)};ReadOnly=true'); "
+                    f"try {{ $g = $db.GetCollection('Game').FindById([Guid]'{game_id}'); "
+                    f"if ($g -and $g['IsInstalled'].AsBoolean) {{ Write-Output '1' }} else {{ Write-Output '0' }} }} "
+                    f"finally {{ $db.Dispose() }}"
+                )
+                try:
+                    import subprocess
+                    res = subprocess.run(
+                        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_cmd],
+                        capture_output=True, text=True, timeout=5, errors="replace"
+                    )
+                    out = (res.stdout or "").strip()
+                    if out in ("0", "1"):
+                        return out == "1"
+                except Exception as e:
+                    logger.debug(f"Live Playnite install check failed for {game_id}: {e}")
+        return False
+
+    if gameName.startswith(exodosPrefix):
+        target_path = gameName[len(exodosPrefix):]
+        folder_name = os.path.basename(target_path.rstrip("/\\"))
+        exodos_loc = getattr(cfg, 'EXODOSLocation', '') or ''
+        if exodos_loc and folder_name:
+            inst_dir = os.path.join(exodos_loc, folder_name)
+            if os.path.isdir(inst_dir):
+                try:
+                    with os.scandir(inst_dir) as it:
+                        return any(True for _ in it)
+                except Exception:
+                    return False
+        is_inst, _, _ = isGameInstalledOnSystem(gameName, cfg)
+        return is_inst
+
+    is_inst, _, _ = isGameInstalledOnSystem(gameName, cfg)
+    return is_inst

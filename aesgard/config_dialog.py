@@ -811,6 +811,22 @@ class ConfigDialog(QDialog):
         cleanRow.addWidget(cleanLbl, 1)
         actLayout.addLayout(cleanRow)
 
+        rebuildRow = QHBoxLayout()
+        self.btnDoRebuild = QPushButton("🏗️ Reconstruir Banco (Preview)")
+        self.btnDoRebuild.setProperty("class", "ActionBtn")
+        self.btnDoRebuild.setFixedWidth(240)
+        self.btnDoRebuild.setMinimumHeight(38)
+        self.btnDoRebuild.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnDoRebuild.clicked.connect(self.onTriggerRebuildDb)
+        rebuildRow.addWidget(self.btnDoRebuild)
+        rebuildLbl = QLabel(
+            "Reimporta TODAS as fontes com backup automático, preview antes de aplicar, "
+            "remoção lógica (sem perder histórico) e compactação (VACUUM)."
+        )
+        rebuildLbl.setWordWrap(True)
+        rebuildRow.addWidget(rebuildLbl, 1)
+        actLayout.addLayout(rebuildRow)
+
         backupRow = QHBoxLayout()
         self.btnDoBackup = QPushButton("💾 Fazer Backup de Saves e Banco")
         self.btnDoBackup.setProperty("class", "ActionBtn")
@@ -1155,6 +1171,102 @@ class ConfigDialog(QDialog):
                 f"Não foi possível exportar a biblioteca do Playnite:\n\n{err}\n\n"
                 f"Certifique-se de que a pasta de instalação do Playnite está correta."
             )
+
+    def onTriggerRebuildDb(self):
+        self.btnDoRebuild.setEnabled(False)
+        self.btnDoRebuild.setText("⏳ Analisando fontes...")
+        self.lblMaintenanceStatus.setText("Escaneando fontes para gerar preview da reconstrução...")
+        self.lblMaintenanceStatus.setStyleSheet("color: #38bdf8; font-size: 11px; font-weight: bold;")
+
+        def _do_scan_preview():
+            from aesgard.gameutil import scanAllSources
+            from aesgard.database import previewRebuildFromSources
+            items = scanAllSources(self.config, includeUninstalled=True)
+            preview = previewRebuildFromSources(items)
+            return {"items": items, "preview": preview}
+
+        self._rebuild_worker = WorkerThread(_do_scan_preview)
+        self._rebuild_worker.finished.connect(self._onRebuildPreviewReady)
+        self._rebuild_worker.start()
+
+    def _onRebuildPreviewReady(self, res: dict):
+        self.btnDoRebuild.setEnabled(True)
+        self.btnDoRebuild.setText("🏗️ Reconstruir Banco (Preview)")
+        if not res.get("success"):
+            err = res.get("error", "Erro ao analisar fontes.")
+            self.lblMaintenanceStatus.setText(f"❌ {err}")
+            self.lblMaintenanceStatus.setStyleSheet("color: #f87171; font-size: 11px; font-weight: bold;")
+            QMessageBox.warning(self, "Reconstrução do Banco", err)
+            return
+
+        payload = res.get("result") or {}
+        items = payload.get("items") or []
+        p = payload.get("preview") or {}
+
+        msg = (
+            f"<b>Preview da Reconstrução do Banco</b><br><br>"
+            f"• Encontrados nas fontes: <b>{p.get('scanned_total', 0):,}</b><br>"
+            f"• Novos jogos a inserir: <b>{p.get('new_count', 0):,}</b><br>"
+            f"• Ativos a atualizar: <b>{p.get('updated_count', 0):,}</b><br>"
+            f"• Removidos que serão restaurados: <b>{p.get('restored_count', 0):,}</b><br>"
+            f"• Ausentes → <b>remoção lógica</b> (is_deleted=1): <b>{p.get('soft_delete_count', 0):,}</b><br>"
+            f"• Jogos com histórico preservado: <b>{p.get('preserved_history_count', 0):,}</b><br><br>"
+            f"Um backup automático será criado em <code>saves_backup/</code> antes de aplicar.<br>"
+            f"Deseja reconstruir e compactar (VACUUM) o banco agora?"
+        )
+        reply = QMessageBox.question(
+            self,
+            "Confirmar Reconstrução do Banco",
+            msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.Yes
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            self.lblMaintenanceStatus.setText("Reconstrução cancelada pelo usuário.")
+            self.lblMaintenanceStatus.setStyleSheet("color: #94a3b8; font-size: 11px;")
+            return
+
+        self.btnDoRebuild.setEnabled(False)
+        self.btnDoRebuild.setText("⏳ Reconstruindo...")
+
+        def _do_rebuild():
+            from aesgard.database import rebuildDatabaseFromSources
+            return rebuildDatabaseFromSources(items, create_backup=True, vacuum=True)
+
+        self._rebuild_exec_worker = WorkerThread(_do_rebuild)
+        self._rebuild_exec_worker.finished.connect(self._onRebuildFinished)
+        self._rebuild_exec_worker.start()
+
+    def _onRebuildFinished(self, res: dict):
+        self.btnDoRebuild.setEnabled(True)
+        self.btnDoRebuild.setText("🏗️ Reconstruir Banco (Preview)")
+        if not res.get("success") or (res.get("result") or {}).get("error"):
+            err = (res.get("result") or {}).get("error") or res.get("error", "Erro na reconstrução.")
+            self.lblMaintenanceStatus.setText(f"❌ {err}")
+            self.lblMaintenanceStatus.setStyleSheet("color: #f87171; font-size: 11px; font-weight: bold;")
+            QMessageBox.warning(self, "Reconstrução do Banco", err)
+            return
+
+        r = res.get("result") or {}
+        bkp = r.get("backup_path") or "(não criado)"
+        self.lblMaintenanceStatus.setText(
+            f"✅ Banco reconstruído: +{r.get('new_count', 0)} novos, "
+            f"{r.get('restored_count', 0)} restaurados, "
+            f"{r.get('soft_delete_count', 0)} removidos logicamente."
+        )
+        self.lblMaintenanceStatus.setStyleSheet("color: #10b981; font-size: 11px; font-weight: bold;")
+        if self.parent() and hasattr(self.parent(), 'onCleanDatabase'):
+            self.parent().onCleanDatabase()
+        QMessageBox.information(
+            self,
+            "Reconstrução Concluída",
+            f"Banco organizado com sucesso!<br><br>"
+            f"• Novos: <b>{r.get('new_count', 0):,}</b><br>"
+            f"• Atualizados: <b>{r.get('updated_count', 0):,}</b><br>"
+            f"• Restaurados: <b>{r.get('restored_count', 0):,}</b><br>"
+            f"• Removidos logicamente: <b>{r.get('soft_delete_count', 0):,}</b><br>"
+            f"• Backup salvo em:<br><code>{bkp}</code>"
+        )
 
     def onTriggerSyncSources(self):
         """
