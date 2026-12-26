@@ -277,7 +277,6 @@ class ChatChoiceView(QWidget):
             logger.info(f"Launching winning Chat Choice game: {target}")
             if hasattr(self.dashboard, 'startGameplaySession'):
                 self.dashboard.startGameplaySession(target)
-            self.dashboard.showMinimized()
             executeGame(target, getattr(self.dashboard, 'steamOwnedGames', []))
             if hasattr(self.dashboard, 'refreshStats'):
                 self.dashboard.refreshStats()
