@@ -576,6 +576,7 @@ class GamingDashboard(QMainWindow):
         self.wheel_panel = WheelPanelWidget(self.sampleWheelCandidates(only_installed=True), self)
         self.wheel_panel.setMinimumWidth(460)
         self.wheel_panel.winnerSelected.connect(self.updateHeroDisplay)
+        self.wheel_panel.playRequested.connect(self._onPlayWheelWinner)
         self.wheel_panel.refreshRequested.connect(self.refreshWheelCandidates)
         self.wheel_panel.onlyInstalledToggled.connect(lambda _: self.refreshWheelCandidates())
         self.wheel_panel.skipRequested.connect(self._onSkipWheelGame)
@@ -587,12 +588,19 @@ class GamingDashboard(QMainWindow):
         layout.addWidget(splitter, 1)
         return widget
 
+    def _onPlayWheelWinner(self, gameEntry: str):
+        if not gameEntry:
+            return
+        self.updateHeroDisplay(gameEntry)
+        if hasattr(self, 'hero_card') and hasattr(self.hero_card, 'onPlayHero'):
+            self.hero_card.onPlayHero()
+
     def _onSkipWheelGame(self, gameEntry: str):
         if gameEntry:
             self._sessionSkippedGames.add(gameEntry)
         self.refreshWheelCandidates()
 
-    def sampleWheelCandidates(self, pool=None, count=12, only_installed=None):
+    def sampleWheelCandidates(self, pool=None, count=None, only_installed=None):
         source = pool if pool else self.content
         if not source:
             return []
@@ -613,6 +621,10 @@ class GamingDashboard(QMainWindow):
                     clean = inst_pool
             except Exception:
                 pass
+        if count is None:
+            min_s = max(2, int(getattr(self.config, 'wheelMinSlices', 4)))
+            max_s = max(min_s, int(getattr(self.config, 'wheelMaxSlices', 12)))
+            count = random.randint(min_s, max_s)
         return random.sample(clean, min(count, len(clean)))
 
     def refreshWheelCandidates(self, pool=None):
@@ -648,7 +660,6 @@ class GamingDashboard(QMainWindow):
             played_names = getPlayedGamesSet()
             zeros = [g for g in self.content if g not in played_names]
             if zeros:
-                self.refreshWheelCandidates(zeros)
                 sample_size = getattr(self.config, 'randomSampleSize', 25)
                 new_choice = chooseGame(zeros, sampleSize=sample_size)
                 if self.chkRoulette.isChecked():
@@ -660,7 +671,6 @@ class GamingDashboard(QMainWindow):
             return
 
         self.hero_card.onRerollHero()
-        self.refreshWheelCandidates()
 
     # -------------------------------------------------------------
     # State Coordination & Delegate Methods

@@ -775,6 +775,33 @@ class ConfigDialog(QDialog):
         sampleRow.addStretch()
         genLayout.addLayout(sampleRow)
 
+        slicesRow = QHBoxLayout()
+        slicesRow.addWidget(QLabel("Fatias da Roleta — Mínimo:"))
+        self.spinWheelMinSlices = QSpinBox()
+        self.spinWheelMinSlices.setRange(2, 24)
+        self.spinWheelMinSlices.setValue(4)
+        self.spinWheelMinSlices.setFixedWidth(65)
+        self.spinWheelMinSlices.setMinimumHeight(32)
+        slicesRow.addWidget(self.spinWheelMinSlices)
+
+        slicesRow.addWidget(QLabel("  Máximo:"))
+        self.spinWheelMaxSlices = QSpinBox()
+        self.spinWheelMaxSlices.setRange(2, 36)
+        self.spinWheelMaxSlices.setValue(12)
+        self.spinWheelMaxSlices.setFixedWidth(65)
+        self.spinWheelMaxSlices.setMinimumHeight(32)
+        slicesRow.addWidget(self.spinWheelMaxSlices)
+
+        # Keep min <= max automatically
+        self.spinWheelMinSlices.valueChanged.connect(
+            lambda v: self.spinWheelMaxSlices.setValue(v) if v > self.spinWheelMaxSlices.value() else None
+        )
+        self.spinWheelMaxSlices.valueChanged.connect(
+            lambda v: self.spinWheelMinSlices.setValue(v) if v < self.spinWheelMinSlices.value() else None
+        )
+        slicesRow.addStretch()
+        genLayout.addLayout(slicesRow)
+
         self.chkFetchCovers = QCheckBox("Buscar capas online automaticamente (Steam / IGDB) quando indisponíveis localmente")
         genLayout.addWidget(self.chkFetchCovers)
 
@@ -922,6 +949,10 @@ class ConfigDialog(QDialog):
 
         # 4. Maintenance
         self.spinSampleSize.setValue(getattr(cfg, 'randomSampleSize', 25))
+        min_sl = getattr(cfg, 'wheelMinSlices', 4)
+        max_sl = getattr(cfg, 'wheelMaxSlices', 12)
+        self.spinWheelMinSlices.setValue(min_sl)
+        self.spinWheelMaxSlices.setValue(max(min_sl, max_sl))
         self.chkFetchCovers.setChecked(getattr(cfg, 'fetchOnlineCovers', True))
 
         self.updateImagePreview(bg_path)
@@ -945,6 +976,8 @@ class ConfigDialog(QDialog):
                 "youtubeLiveChannel": self.txtYtLive.text().strip(),
                 "rouletteEnabled": str(self.chkRouletteEnabled.isChecked()),
                 "rouletteDurationMs": str(self.spinRouletteDur.value()),
+                "wheelMinSlices": str(self.spinWheelMinSlices.value()),
+                "wheelMaxSlices": str(max(self.spinWheelMinSlices.value(), self.spinWheelMaxSlices.value())),
                 "overlayChromaKey": self.comboChroma.currentText().split()[0]
             },
             "PLAYNITE": {
@@ -979,6 +1012,8 @@ class ConfigDialog(QDialog):
 
             if self.dashboard and hasattr(self.dashboard, 'setBackgroundPreset'):
                 self.dashboard.setBackgroundPreset(new_bg, new_op)
+            if self.dashboard and hasattr(self.dashboard, 'refreshWheelCandidates'):
+                self.dashboard.refreshWheelCandidates()
 
             self.themeChanged.emit(new_bg, new_op, theme_sounds)
 

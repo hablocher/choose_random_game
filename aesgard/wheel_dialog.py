@@ -418,6 +418,7 @@ class WheelPanelWidget(QFrame):
     """Embedded centerpiece Wheel of Fortune panel displayed directly on the main screen,
     with a calm After Dark 'Flying Toasters' inspired background using the slice covers."""
     winnerSelected = pyqtSignal(str)
+    playRequested = pyqtSignal(str)
     refreshRequested = pyqtSignal()
     onlyInstalledToggled = pyqtSignal(bool)
     skipRequested = pyqtSignal(str)
@@ -476,8 +477,20 @@ class WheelPanelWidget(QFrame):
             "tilt": self._fly_rng.uniform(-6.0, 6.0),
         }
 
+    def _pick_next_bg_entry(self, exclude_current=None) -> str:
+        """Picks a cover from _bg_order not currently visible on another flyer."""
+        if not self._bg_order:
+            return exclude_current or ""
+        in_use = {f["entry"] for f in self._flyers if f.get("entry") != exclude_current}
+        unused = [e for e in self._bg_order if e not in in_use]
+        if unused:
+            return self._fly_rng.choice(unused)
+        # Only fall back if there are fewer unique covers than flyers
+        others = [e for e in self._bg_order if e != exclude_current]
+        return self._fly_rng.choice(others or self._bg_order)
+
     def register_bg_cover(self, entry: str, pix: QPixmap):
-        """Registers a crisp scaled cover for the Flying Covers animation."""
+        """Registers a crisp scaled cover for the Flying Covers animation (no duplicates when avoidable)."""
         if not pix or pix.isNull():
             return
         thumb = pix.scaled(
@@ -489,12 +502,10 @@ class WheelPanelWidget(QFrame):
         if entry not in self._bg_order:
             self._bg_order.append(entry)
 
-        # Spawn initial flock up to 10 flyers across the panel
-        if len(self._flyers) < 10:
+        # Spawn at most ONE flyer per unique cover (up to max 10 simultaneous flyers)
+        already_flying = any(f["entry"] == entry for f in self._flyers)
+        if not already_flying and len(self._flyers) < 10:
             self._flyers.append(self._spawn_flyer(entry, random_pos=True))
-            # Add a second pass once we have a few covers so the sky feels nicely populated
-            if len(self._flyers) < 10 and len(self._bg_order) >= 2 and self._fly_rng.random() < 0.5:
-                self._flyers.append(self._spawn_flyer(entry, random_pos=True))
             self._flyers.sort(key=lambda f: f["depth"])
             self.update()
 
@@ -513,11 +524,8 @@ class WheelPanelWidget(QFrame):
             f["wing_phase"] = (f["wing_phase"] + f["wing_speed"]) % (2.0 * math.pi)
             margin = f["size"] + 48
             if f["x"] < -margin or f["y"] > h + margin:
-                # Respawn at top-right with a cover from the pool
-                next_entry = (
-                    self._fly_rng.choice(self._bg_order)
-                    if self._bg_order else f["entry"]
-                )
+                # Respawn at top-right preferring covers not currently on screen
+                next_entry = self._pick_next_bg_entry(exclude_current=f["entry"])
                 new_f = self._spawn_flyer(next_entry, random_pos=False)
                 f.update(new_f)
         self.update()
@@ -714,6 +722,32 @@ class WheelPanelWidget(QFrame):
         self.btnSpin.clicked.connect(self.start_spin)
         btnRow.addWidget(self.btnSpin, 2)
 
+        self.btnPlayWinner = QPushButton("▶ JOGAR SORTEADO")
+        self.btnPlayWinner.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnPlayWinner.setFixedHeight(42)
+        self.btnPlayWinner.setEnabled(False)
+        self.btnPlayWinner.setToolTip("Inicia (ou instala) o jogo sorteado pela roleta")
+        self.btnPlayWinner.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #059669, stop:1 #10b981);
+                color: #ffffff;
+                font-weight: 900;
+                font-size: 13px;
+                border-radius: 10px;
+                border: none;
+                padding: 0 18px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10b981, stop:1 #34d399);
+            }
+            QPushButton:disabled {
+                background: #1c2b3d;
+                color: #64748b;
+            }
+        """)
+        self.btnPlayWinner.clicked.connect(self._on_play_winner)
+        btnRow.addWidget(self.btnPlayWinner, 1)
+
         self.btnRefresh = QPushButton("🔀 Novas Fatias")
         self.btnRefresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnRefresh.setFixedHeight(42)
@@ -750,11 +784,16 @@ class WheelPanelWidget(QFrame):
         if target:
             self.skipRequested.emit(target)
 
+    def _on_play_winner(self):
+        if self.winner:
+            self.playRequested.emit(self.winner)
+
     def _on_history_prev(self):
         if self._history_idx > 0:
             self._history_idx -= 1
             prev_game = self._history[self._history_idx]
             self.winner = prev_game
+            self.btnPlayWinner.setEnabled(True)
             name = formatDisplayName(prev_game)
             plat = detectPlatform(prev_game)
             self.lblResult.setText(f"↩ HISTÓRICO: {name} [{plat}]")
@@ -766,7 +805,14 @@ class WheelPanelWidget(QFrame):
         keep = set(self.candidates)
         self._bg_covers = {k: v for k, v in self._bg_covers.items() if k in keep}
         self._bg_order = [e for e in self._bg_order if e in keep]
-        self._flyers = [f for f in self._flyers if f["entry"] in keep]
+        # Keep at most one active flyer per unique remaining cover
+        seen = set()
+        dedup_flyers = []
+        for f in self._flyers:
+            if f["entry"] in keep and f["entry"] not in seen:
+                seen.add(f["entry"])
+                dedup_flyers.append(f)
+        self._flyers = dedup_flyers
         self.wheel.set_candidates(self.candidates)
         self.lblCount.setText(f"{len(self.candidates)} presas na roleta")
         if not self.wheel.is_spinning:
@@ -785,6 +831,7 @@ class WheelPanelWidget(QFrame):
         if self.wheel.is_spinning or not self.candidates:
             return
         self.btnSpin.setEnabled(False)
+        self.btnPlayWinner.setEnabled(False)
         self.btnRefresh.setEnabled(False)
         self.lblResult.setText("🌀 Girando a roleta...")
         self.lblResult.setStyleSheet("""
@@ -812,6 +859,7 @@ class WheelPanelWidget(QFrame):
         self._history_idx = len(self._history) - 1
         self.btnHistoryPrev.setEnabled(self._history_idx > 0)
         self.btnSpin.setEnabled(True)
+        self.btnPlayWinner.setEnabled(bool(winner))
         self.btnRefresh.setEnabled(True)
         name = formatDisplayName(winner)
         plat = detectPlatform(winner)
