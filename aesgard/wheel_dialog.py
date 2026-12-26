@@ -856,7 +856,7 @@ class WheelPanelWidget(QFrame):
         # Header
         headerRow = QHBoxLayout()
         headerRow.setSpacing(8)
-        title = QLabel("🎡 RODA DA FORTUNA")
+        title = QLabel("🐺 RODA DAS PRESAS")
         title.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
         title.setStyleSheet("color: #38bdf8; letter-spacing: 0.8px;")
 
@@ -1177,7 +1177,7 @@ class WheelOfFortuneDialog(QDialog):
         super().__init__(parent)
         self.candidates = candidates
         self.winner = None
-        self.setWindowTitle("Canino Gaming - Roda da Fortuna Selvagem")
+        self.setWindowTitle("Canino Gaming - Roda das Presas")
         self.setFixedSize(520, 640)
         self.setStyleSheet("""
             QDialog {
@@ -1194,7 +1194,7 @@ class WheelOfFortuneDialog(QDialog):
         layout.setSpacing(14)
 
         # Header
-        title = QLabel("🐺 RODA DA FORTUNA SELVAGEM")
+        title = QLabel("🐺 RODA DAS PRESAS")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         title.setStyleSheet("font-size: 20px; font-weight: 900; color: #38bdf8; letter-spacing: 1px;")
         layout.addWidget(title)
