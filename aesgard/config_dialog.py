@@ -617,6 +617,20 @@ class ConfigDialog(QDialog):
         durRow.addStretch()
         rLayout.addLayout(durRow)
 
+        musicRow = QHBoxLayout()
+        musicRow.addWidget(QLabel("🎵 Música da Roleta:"))
+        self.txtWheelMusic = QLineEdit()
+        self.txtWheelMusic.setPlaceholderText("assets/sounds/roletrando.wav")
+        self.txtWheelMusic.setMinimumHeight(32)
+        musicRow.addWidget(self.txtWheelMusic, 1)
+        btnBrowseMusic = QPushButton("📂 Procurar...")
+        btnBrowseMusic.setProperty("class", "ActionBtn")
+        btnBrowseMusic.setMinimumHeight(32)
+        btnBrowseMusic.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnBrowseMusic.clicked.connect(self.onBrowseWheelMusic)
+        musicRow.addWidget(btnBrowseMusic)
+        rLayout.addLayout(musicRow)
+
         layout.addWidget(grpRoulette)
 
         # Web Overlay for OBS Studio
@@ -931,6 +945,7 @@ class ConfigDialog(QDialog):
         self.txtYtLive.setText(getattr(cfg, 'streamerYouTubeLiveChannel', ''))
         self.chkRouletteEnabled.setChecked(getattr(cfg, 'streamerRouletteEnabled', True))
         self.spinRouletteDur.setValue(getattr(cfg, 'streamerRouletteDurationMs', 2600))
+        self.txtWheelMusic.setText(getattr(cfg, 'wheelMusicPath', 'assets/sounds/roletrando.wav'))
         
         chroma = getattr(cfg, 'streamerOverlayChromaKey', 'dark')
         idx = self.comboChroma.findText(chroma, Qt.MatchFlag.MatchContains)
@@ -978,6 +993,7 @@ class ConfigDialog(QDialog):
                 "rouletteDurationMs": str(self.spinRouletteDur.value()),
                 "wheelMinSlices": str(self.spinWheelMinSlices.value()),
                 "wheelMaxSlices": str(max(self.spinWheelMinSlices.value(), self.spinWheelMaxSlices.value())),
+                "wheelMusicPath": self.txtWheelMusic.text().strip() or "assets/sounds/roletrando.wav",
                 "overlayChromaKey": self.comboChroma.currentText().split()[0]
             },
             "PLAYNITE": {
@@ -1143,6 +1159,16 @@ class ConfigDialog(QDialog):
         if file_path:
             self.txtBgPath.setText(file_path)
             self.comboBgPresets.setCurrentIndex(4)
+
+    def onBrowseWheelMusic(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Selecionar Música da Roleta",
+            self.txtWheelMusic.text().strip() or "assets/sounds",
+            "Áudio (*.mp3 *.wav *.ogg *.m4a *.flac);;Todos os arquivos (*.*)"
+        )
+        if path:
+            self.txtWheelMusic.setText(path)
 
     def onBrowsePlaynite(self):
         get_sound_manager().play("click")

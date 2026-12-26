@@ -447,6 +447,8 @@ class WheelPanelWidget(QFrame):
         self._is_loading_covers = bool(self.candidates)
         self._loader_t = 0.0          # 0..4 perimeter progress around the 4 corners
         self._loader_wing_phase = 0.0
+        self._music_player = None
+        self._music_output = None
 
         self._bg_timer = QTimer(self)
         self._bg_timer.setInterval(40)  # smooth 25 FPS
@@ -517,9 +519,63 @@ class WheelPanelWidget(QFrame):
             self._flyers.sort(key=lambda f: f["depth"])
             self.update()
 
+    def _resolve_wheel_music_path(self) -> str:
+        import os
+        cfg = getattr(self.parent(), 'config', None)
+        if cfg is None and hasattr(self.parent(), 'dashboard'):
+            cfg = getattr(self.parent().dashboard, 'config', None)
+        path = getattr(cfg, 'wheelMusicPath', '') if cfg else ''
+        if not path:
+            path = os.path.join("assets", "sounds", "roletrando.wav")
+        if os.path.isfile(path):
+            return os.path.abspath(path)
+        project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        rel_candidate = os.path.join(project_dir, path)
+        if os.path.isfile(rel_candidate):
+            return os.path.abspath(rel_candidate)
+        return ""
+
+    def _play_spin_music(self):
+        try:
+            sm = get_sound_manager()
+            if sm.is_muted():
+                return
+            music_path = self._resolve_wheel_music_path()
+            if not music_path:
+                logger.debug("Wheel music file not found; skipping (configure in Config > Streamer).")
+                return
+            from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
+            from PyQt6.QtCore import QUrl
+            if self._music_player is None:
+                self._music_output = QAudioOutput(self)
+                self._music_player = QMediaPlayer(self)
+                self._music_player.setAudioOutput(self._music_output)
+            self._music_output.setVolume(max(0.0, min(1.0, sm.get_volume())))
+            self._music_player.setSource(QUrl.fromLocalFile(music_path))
+            self._music_player.play()
+        except Exception as exc:
+            logger.debug(f"Could not play wheel music: {exc}")
+
+    def _stop_spin_music(self):
+        try:
+            if self._music_player is not None:
+                self._music_player.stop()
+        except Exception:
+            pass
+
     def stop_bg_animation(self):
+        self._stop_spin_music()
         if hasattr(self, '_bg_timer') and self._bg_timer:
             self._bg_timer.stop()
+
+    def _reset_bouncing_flyers(self):
+        """Returns any bouncing winner flyer back into the normal diagonal stream."""
+        for f in self._flyers:
+            if f.get("bouncing"):
+                f["bouncing"] = False
+                spd = 0.75 + 1.15 * f["depth"]
+                f["vx"] = -spd
+                f["vy"] = spd * 0.68
 
     def _activate_winner_bounce(self, winner: str):
         """Detaches the winning flyer from the normal stream, places it at a corner,
@@ -832,6 +888,9 @@ class WheelPanelWidget(QFrame):
             }
         """)
         self.btnSpin.clicked.connect(self.start_spin)
+        if self._is_loading_covers:
+            self.btnSpin.setEnabled(False)
+            self.btnSpin.setText("⏳ Carregando capas...")
         btnRow.addWidget(self.btnSpin, 2)
 
         self.btnPlayWinner = QPushButton("▶ JOGAR SORTEADO")
@@ -970,12 +1029,21 @@ class WheelPanelWidget(QFrame):
     def _on_all_covers_loaded(self, gen: int):
         if gen == self.wheel._cover_gen:
             self._is_loading_covers = False
+            if not self.wheel.is_spinning and self.candidates:
+                self.btnSpin.setEnabled(True)
+                self.btnSpin.setText("🎡 GIRAR ROLETA!")
             self.update()
 
     def set_candidates(self, candidates: list[str]):
         self.candidates = list(candidates) if candidates else []
         self._is_loading_covers = bool(self.candidates)
         self._loader_t = 0.0
+        if self._is_loading_covers:
+            self.btnSpin.setEnabled(False)
+            self.btnSpin.setText("⏳ Carregando capas...")
+        else:
+            self.btnSpin.setEnabled(False)
+            self.btnSpin.setText("🎡 GIRAR ROLETA!")
         if self.winner and self.winner not in self.candidates:
             self.winner = None
             self.btnPlayWinner.setEnabled(False)
@@ -1005,8 +1073,11 @@ class WheelPanelWidget(QFrame):
             """)
 
     def start_spin(self):
-        if self.wheel.is_spinning or not self.candidates:
+        if self.wheel.is_spinning or self._is_loading_covers or not self.candidates:
             return
+        self._reset_bouncing_flyers()
+        self._play_spin_music()
+        self.winner = None
         self.btnSpin.setEnabled(False)
         self.btnPlayWinner.setEnabled(False)
         self.btnRefresh.setEnabled(False)
@@ -1028,6 +1099,7 @@ class WheelPanelWidget(QFrame):
         self.wheel.start_spin()
 
     def _on_spin_finished(self, winner: str):
+        self._stop_spin_music()
         self.winner = winner
         self._activate_winner_bounce(winner)
         if winner and (not self._history or self._history[-1] != winner):

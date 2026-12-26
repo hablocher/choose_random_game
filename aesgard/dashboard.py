@@ -57,6 +57,7 @@ class GamingDashboard(QMainWindow):
         self.config = config
         self.content = [g[0] if isinstance(g, (tuple, list)) else g for g in (content or [])]
         self.currentChoice = initialChoice[0] if isinstance(initialChoice, (tuple, list)) else initialChoice
+        self.lastDrawnGame = self.currentChoice
         self.steamOwnedGames = steamOwnedGames
         self.currentGotd = None
         self.currentGoty = None
@@ -191,6 +192,9 @@ class GamingDashboard(QMainWindow):
         self._scSpin.activated.connect(self._onSpaceSpin)
         self._scFullscreen = QShortcut(QKeySequence("F11"), self)
         self._scFullscreen.activated.connect(self._toggleFullscreen)
+        self._scExit = QShortcut(QKeySequence("Escape"), self)
+        self._scExit.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._scExit.activated.connect(self.onExitApp)
 
         self.centerOnScreen()
 
@@ -583,6 +587,7 @@ class GamingDashboard(QMainWindow):
         self._sessionSkippedGames = set()
         self.wheel_panel = WheelPanelWidget(self.sampleWheelCandidates(only_installed=True), self)
         self.wheel_panel.setMinimumWidth(460)
+        self.wheel_panel.winnerSelected.connect(self._onWheelWinnerToObs)
         self.wheel_panel.playRequested.connect(self._onPlayWheelWinner)
         self.wheel_panel.refreshRequested.connect(self.refreshWheelCandidates)
         self.wheel_panel.onlyInstalledToggled.connect(lambda _: self.refreshWheelCandidates())
@@ -594,6 +599,49 @@ class GamingDashboard(QMainWindow):
         splitter.setCollapsible(1, False)
         layout.addWidget(splitter, 1)
         return widget
+
+    def _onWheelWinnerToObs(self, gameEntry: str):
+        """Updates the OBS overlay (web + floating window) with the wheel winner
+        WITHOUT changing the Presa Sorteada card."""
+        if not gameEntry:
+            return
+        self.lastDrawnGame = gameEntry
+        display_name = formatDisplayName(gameEntry)
+        platform = detectPlatform(gameEntry)
+        pix = None
+        if hasattr(self, 'wheel_panel') and hasattr(self.wheel_panel, 'wheel'):
+            pix = self.wheel_panel.wheel._covers.get(gameEntry)
+        if pix is None:
+            try:
+                from PyQt6.QtGui import QImage
+                from aesgard.gameutil import findGameIcon
+                pn_path = getattr(self.config, 'playnitePath', '') if self.config else ''
+                pil_img = findGameIcon(gameEntry, playnitePath=pn_path)
+                if pil_img:
+                    pil_img = pil_img.convert("RGBA")
+                    raw = pil_img.tobytes("raw", "RGBA")
+                    pix = QPixmap.fromImage(QImage(raw, pil_img.size[0], pil_img.size[1], QImage.Format.Format_RGBA8888).copy())
+            except Exception as exc:
+                logger.debug(f"Could not resolve OBS cover for wheel winner: {exc}")
+
+        hltb_str = "--"
+        try:
+            from aesgard.hltb import get_cached_hltb
+            info = get_cached_hltb(display_name)
+            if info:
+                hrs = info.get("main_story", 0.0) or info.get("main_extra", 0.0) or info.get("completionist", 0.0)
+                if hrs > 0:
+                    hltb_str = f"~{hrs:.1f}h"
+        except Exception:
+            pass
+
+        if self.overlayWindow and self.overlayWindow.isVisible():
+            self.overlayWindow.updateGame(display_name, pix, platform)
+        try:
+            from aesgard.web_overlay import update_overlay_game
+            update_overlay_game(display_name, platform, hltb_str, cover_pixmap=pix, status="🎡 SORTEADO NA ROLETA")
+        except Exception:
+            pass
 
     def _onPlayWheelWinner(self, gameEntry: str):
         """Launches or installs the wheel's winner directly without altering HeroCardWidget."""
@@ -698,6 +746,7 @@ class GamingDashboard(QMainWindow):
     # -------------------------------------------------------------
     def updateHeroDisplay(self, gameEntry):
         self.currentChoice = gameEntry
+        self.lastDrawnGame = gameEntry
         if hasattr(self, 'hero_card'):
             self.hero_card.updateHeroDisplay(gameEntry)
 
@@ -796,17 +845,23 @@ class GamingDashboard(QMainWindow):
             sm.play("click")
 
     def onOpenObsOverlay(self):
+        target = getattr(self, 'lastDrawnGame', None) or self.currentChoice
+        cover_pixmap = None
+        if hasattr(self, 'wheel_panel') and target in getattr(self.wheel_panel.wheel, '_covers', {}):
+            cover_pixmap = self.wheel_panel.wheel._covers.get(target)
+        if cover_pixmap is None and hasattr(self, 'hero_card'):
+            lbl = getattr(self.hero_card, 'imageLabel', None)
+            cover_pixmap = lbl.pixmap() if lbl else None
+        platform = detectPlatform(target)
         if not self.overlayWindow or not self.overlayWindow.isVisible():
-            pix = getattr(self.hero_card, 'imageLabel', None)
-            cover_pixmap = pix.pixmap() if pix else None
-            platform = detectPlatform(self.currentChoice)
             self.overlayWindow = StreamerOverlayWindow(
-                gameTitle=formatDisplayName(self.currentChoice),
+                gameTitle=formatDisplayName(target),
                 coverPixmap=cover_pixmap,
                 platformText=platform
             )
             self.overlayWindow.show()
         else:
+            self.overlayWindow.updateGame(formatDisplayName(target), cover_pixmap, platform)
             self.overlayWindow.activateWindow()
 
     def setBackgroundPreset(self, path: str, opacity: float = None):

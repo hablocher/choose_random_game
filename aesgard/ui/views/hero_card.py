@@ -441,6 +441,7 @@ class HeroCardWidget(QFrame):
         if not gameEntry:
             return
         self.dashboard.currentChoice = gameEntry
+        self.dashboard.lastDrawnGame = gameEntry
         display_name = formatDisplayName(gameEntry)
         platform = detectPlatform(gameEntry)
 

@@ -76,9 +76,9 @@ def formatDisplayName(rawName) -> str:
         try:
             from aesgard.gameutil import geteXoDOSGameDetails
             _, title = geteXoDOSGameDetails(path)
-            return f"[eXoDOS] {title}"
+            return title
         except Exception:
-            return f"[eXoDOS] {os.path.basename(path.rstrip('/\\'))}"
+            return os.path.basename(path.rstrip('/\\'))
     elif name.startswith("link::"):
         clean = name[len("link::"):]
         basename = os.path.basename(clean)
