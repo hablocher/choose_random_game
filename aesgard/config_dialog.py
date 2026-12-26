@@ -963,6 +963,21 @@ class ConfigDialog(QDialog):
         jwRow.addStretch()
         genLayout.addLayout(jwRow)
 
+        focusRow = QHBoxLayout()
+        focusRow.addWidget(QLabel("Trazer janela do jogo para frente (timeout):"))
+        self.spinFocusTimeout = QSpinBox()
+        self.spinFocusTimeout.setRange(0, 120)
+        self.spinFocusTimeout.setSingleStep(5)
+        self.spinFocusTimeout.setValue(20)
+        self.spinFocusTimeout.setSuffix(" s")
+        self.spinFocusTimeout.setMinimumWidth(125)
+        self.spinFocusTimeout.setMinimumHeight(34)
+        self.spinFocusTimeout.setToolTip("Tempo máximo verificando se o jogo abriu para trazê-lo para frente suavemente (0 = desativado)")
+        focusRow.addWidget(self.spinFocusTimeout)
+        focusRow.addWidget(QLabel("(0 = desativado)"))
+        focusRow.addStretch()
+        genLayout.addLayout(focusRow)
+
         layout.addWidget(grpGeneral)
 
         # Maintenance Actions
@@ -1144,6 +1159,7 @@ class ConfigDialog(QDialog):
         self.spinTableLimit.setValue(getattr(cfg, 'uiTableLimit', 400))
         self.spinLevenshtein.setValue(getattr(cfg, 'levenshteinMaxDistance', 2))
         self.spinJaroWinkler.setValue(getattr(cfg, 'jaroWinklerThreshold', 0.85))
+        self.spinFocusTimeout.setValue(getattr(cfg, 'gameFocusTimeoutSeconds', 20))
 
         self.updateImagePreview(bg_path)
 
@@ -1205,6 +1221,7 @@ class ConfigDialog(QDialog):
                 "onlyFavorites": str(self.chkOnlyFavorites.isChecked()),
                 "levenshteinMaxDistance": str(self.spinLevenshtein.value()),
                 "jaroWinklerThreshold": f"{self.spinJaroWinkler.value():.2f}",
+                "gameFocusTimeoutSeconds": str(self.spinFocusTimeout.value()),
             },
             "GAMEPAD": {
                 "autoEnable": str(self.chkGamepadAuto.isChecked()),

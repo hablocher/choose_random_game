@@ -165,6 +165,18 @@ class TestHelpers(unittest.TestCase):
             self.assertEqual(loaded["buttons"]["0"], "SPACE")
             self.assertAlmostEqual(loaded["deadzone"], 0.45)
 
+    def test_window_focus_disabled_and_safe(self):
+        from unittest.mock import patch
+        from aesgard.window_focus import bring_new_game_window_to_front
+        # Disabled when timeout == 0
+        self.assertIsNone(bring_new_game_window_to_front("TestGame", timeout_seconds=0))
+        # Handles errors cleanly without raising
+        with patch("aesgard.window_focus.os.name", "nt"), patch("aesgard.window_focus._list_visible_hwnds", side_effect=RuntimeError("boom")):
+            t = bring_new_game_window_to_front("TestGame", before_hwnds=set(), timeout_seconds=0.5, poll_interval=0.05)
+            self.assertIsNotNone(t)
+            t.join(timeout=2.0)
+            self.assertFalse(t.is_alive())
+
     def test_preindexed_matcher_and_halls(self):
         from unittest.mock import patch
         from aesgard.goty import buildLibraryMatchIndex, matchGameInIndex

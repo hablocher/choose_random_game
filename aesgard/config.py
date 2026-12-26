@@ -21,6 +21,7 @@ class Config:
         self.onlyFavorites           = self.config.getboolean('CONFIG', 'onlyFavorites', fallback=False)
         self.importContentToDatabase = self.config.getboolean('CONFIG', 'importContentToDatabase', fallback=True)
         self.randomSampleSize        = self.config.getint('CONFIG', 'randomSampleSize', fallback=25)
+        self.gameFocusTimeoutSeconds = max(0, min(120, self.config.getint('CONFIG', 'gameFocusTimeoutSeconds', fallback=20)))
         self.levenshteinMaxDistance  = self.config.getint('CONFIG', 'levenshteinMaxDistance', fallback=2)
         self.jaroWinklerThreshold    = self.config.getfloat('CONFIG', 'jaroWinklerThreshold', fallback=0.85)
         self.linkPrefix              = self.config.get('CONFIG', 'linkPrefix', fallback='link::')
