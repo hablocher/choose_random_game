@@ -130,7 +130,10 @@ def opencon():
                         is_deleted INTEGER DEFAULT 0,
                         deleted_at DATETIME,
                         deleted_reason TEXT,
-                        last_seen_at DATETIME
+                        last_seen_at DATETIME,
+                        user_rating INTEGER DEFAULT 0,
+                        play_status TEXT DEFAULT 'backlog',
+                        tags TEXT DEFAULT ''
                     );
                 """)
                 _createIndexes(conn)
@@ -160,6 +163,9 @@ def ensureDatabaseIntegrity(conn):
             ("deleted_at", "DATETIME"),
             ("deleted_reason", "TEXT"),
             ("last_seen_at", "DATETIME"),
+            ("user_rating", "INTEGER DEFAULT 0"),
+            ("play_status", "TEXT DEFAULT 'backlog'"),
+            ("tags", "TEXT DEFAULT ''"),
         ]
         migrated_any = False
         for col_name, col_def in migrations:
@@ -765,6 +771,181 @@ def getGamesList(searchQuery="", statusFilter="all", limit=1000, offset=0, filte
         if conn:
             conn.close()
     return results
+
+
+def setGameUserMeta(choosedGame, user_rating=None, play_status=None, tags=None) -> bool:
+    """Updates personal rating (0-5), play_status, and freeform tags for a game."""
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
+    if not choosedGame:
+        return False
+    ph = _get_placeholder()
+    sets = []
+    params = []
+    if user_rating is not None:
+        sets.append(f"user_rating = {ph}")
+        params.append(max(0, min(5, int(user_rating))))
+    if play_status is not None:
+        sets.append(f"play_status = {ph}")
+        params.append(str(play_status).strip().lower())
+    if tags is not None:
+        sets.append(f"tags = {ph}")
+        params.append(str(tags).strip())
+    if not sets:
+        return False
+    params.append(choosedGame)
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(f"UPDATE {TABLE_NAME} SET {', '.join(sets)} WHERE gameName = {ph}", tuple(params))
+        ok = cursor.rowcount > 0
+        if hasattr(conn, 'commit'):
+            conn.commit()
+        cursor.close()
+        return ok
+    except Exception as e:
+        logger.error(f"Error updating user metadata for '{choosedGame}': {e}")
+        return False
+    finally:
+        if conn:
+            conn.close()
+
+
+def getGameUserMeta(choosedGame) -> dict:
+    """Returns {'user_rating': int, 'play_status': str, 'tags': str} for a game."""
+    default = {"user_rating": 0, "play_status": "backlog", "tags": ""}
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
+    if not choosedGame:
+        return default
+    ph = _get_placeholder()
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(
+            f"SELECT COALESCE(user_rating, 0), COALESCE(play_status, 'backlog'), COALESCE(tags, '') "
+            f"FROM {TABLE_NAME} WHERE gameName = {ph}",
+            (choosedGame,)
+        )
+        row = cursor.fetchone()
+        cursor.close()
+        if row:
+            return {"user_rating": int(row[0] or 0), "play_status": row[1] or "backlog", "tags": row[2] or ""}
+        return default
+    except Exception as e:
+        logger.debug(f"Error fetching user metadata for '{choosedGame}': {e}")
+        return default
+    finally:
+        if conn:
+            conn.close()
+
+
+def mergeLegacyShortcutDuplicates() -> dict:
+    """
+    Merges legacy 'link::...' rows that lack .lnk/.url extension into the matching
+    '.lnk'/'.url' row (preserving max timesPlayed, lastTimePlayed, favorite, finished,
+    user_rating, and non-empty tags). Legacy rows are soft-deleted with reason='duplicate_merged'.
+    """
+    result = {"merged_count": 0, "preserved_plays": 0}
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(
+            f"SELECT id, gameName, COALESCE(timesPlayed, 0), lastTimePlayed, "
+            f"COALESCE(finished, 0), COALESCE(favorite, 0), COALESCE(user_rating, 0), COALESCE(tags, '') "
+            f"FROM {TABLE_NAME} WHERE LOWER(gameName) LIKE 'link::%' AND COALESCE(is_deleted, 0) = 0"
+        )
+        rows = cursor.fetchall()
+        with_ext = {}
+        without_ext = []
+        for row in rows:
+            gn_lower = row[1].lower()
+            if gn_lower.endswith(".lnk") or gn_lower.endswith(".url"):
+                base = gn_lower.rsplit(".", 1)[0]
+                with_ext[base] = row
+            else:
+                without_ext.append(row)
+
+        for leg in without_ext:
+            leg_id, leg_name, leg_tp, leg_last, leg_fin, leg_fav, leg_rat, leg_tags = leg
+            target = with_ext.get(leg_name.lower())
+            if not target:
+                continue
+            tgt_id, _, tgt_tp, tgt_last, tgt_fin, tgt_fav, tgt_rat, tgt_tags = target
+            new_tp = max(leg_tp, tgt_tp)
+            new_last = max(filter(None, [leg_last, tgt_last]), default=None)
+            new_fin = max(leg_fin, tgt_fin)
+            new_fav = max(leg_fav, tgt_fav)
+            new_rat = max(leg_rat, tgt_rat)
+            merged_tags = ", ".join(sorted({t.strip() for t in (leg_tags + "," + tgt_tags).split(",") if t.strip()}))
+            cursor.execute(
+                f"UPDATE {TABLE_NAME} SET timesPlayed = ?, lastTimePlayed = ?, finished = ?, favorite = ?, "
+                f"user_rating = ?, tags = ? WHERE id = ?",
+                (new_tp, new_last, new_fin, new_fav, new_rat, merged_tags, tgt_id)
+            )
+            cursor.execute(
+                f"UPDATE {TABLE_NAME} SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, "
+                f"deleted_reason = 'duplicate_merged' WHERE id = ?",
+                (leg_id,)
+            )
+            result["merged_count"] += 1
+            result["preserved_plays"] += leg_tp
+
+        if hasattr(conn, 'commit'):
+            conn.commit()
+        cursor.close()
+    except Exception as e:
+        if conn and hasattr(conn, 'rollback'):
+            conn.rollback()
+        logger.error(f"Error merging legacy shortcut duplicates: {e}")
+        result["error"] = str(e)
+    finally:
+        if conn:
+            conn.close()
+    return result
+
+
+def listDatabaseBackups(backup_dir=None) -> list:
+    """Returns list of available Games_backup_*.db files sorted newest first."""
+    if not backup_dir:
+        project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        backup_dir = os.path.join(project_dir, "saves_backup")
+    if not os.path.isdir(backup_dir):
+        return []
+    files = []
+    for f in os.listdir(backup_dir):
+        if f.startswith("Games_backup_") and f.endswith(".db"):
+            full = os.path.join(backup_dir, f)
+            files.append((os.path.getmtime(full), full, f, os.path.getsize(full)))
+    files.sort(key=lambda x: x[0], reverse=True)
+    return [{"path": p, "name": n, "size_bytes": sz} for _, p, n, sz in files]
+
+
+def restoreDatabaseBackup(backup_path: str) -> dict:
+    """Safely restores Games.db from a backup file after creating a safety backup first."""
+    if DBTYPE != "sqlite":
+        return {"success": False, "error": "Restauração automática disponível apenas para SQLite."}
+    if not backup_path or not os.path.isfile(backup_path):
+        return {"success": False, "error": "Arquivo de backup não encontrado."}
+    global _INTEGRITY_CHECKED
+    try:
+        safety_backup = backupDatabaseFile()
+        dst_path = _resolve_sqlite_db_path(DATABASE)
+        src_conn = sl.connect(backup_path)
+        dst_conn = sl.connect(dst_path)
+        try:
+            src_conn.backup(dst_conn)
+        finally:
+            dst_conn.close()
+            src_conn.close()
+        _INTEGRITY_CHECKED = False
+        return {"success": True, "safety_backup": safety_backup, "restored_from": backup_path}
+    except Exception as e:
+        logger.error(f"Error restoring database backup: {e}")
+        return {"success": False, "error": str(e)}
 
 
 def setGameInstalled(choosedGame, installed=1) -> bool:

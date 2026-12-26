@@ -840,6 +840,32 @@ class ConfigDialog(QDialog):
         backupRow.addWidget(backupLbl, 1)
         actLayout.addLayout(backupRow)
 
+        mergeRow = QHBoxLayout()
+        self.btnMergeLinks = QPushButton("🔗 Mesclar Atalhos Legados")
+        self.btnMergeLinks.setProperty("class", "ActionBtn")
+        self.btnMergeLinks.setFixedWidth(240)
+        self.btnMergeLinks.setMinimumHeight(38)
+        self.btnMergeLinks.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnMergeLinks.clicked.connect(self.onTriggerMergeShortcuts)
+        mergeRow.addWidget(self.btnMergeLinks)
+        mergeLbl = QLabel("Une entradas antigas 'link::' sem .lnk/.url às atuais, preservando histórico e marcando a antiga como removida logicamente.")
+        mergeLbl.setWordWrap(True)
+        mergeRow.addWidget(mergeLbl, 1)
+        actLayout.addLayout(mergeRow)
+
+        restoreRow = QHBoxLayout()
+        self.btnRestoreBackup = QPushButton("⏪ Restaurar Backup")
+        self.btnRestoreBackup.setProperty("class", "ActionBtn")
+        self.btnRestoreBackup.setFixedWidth(240)
+        self.btnRestoreBackup.setMinimumHeight(38)
+        self.btnRestoreBackup.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnRestoreBackup.clicked.connect(self.onTriggerRestoreBackup)
+        restoreRow.addWidget(self.btnRestoreBackup)
+        restoreLbl = QLabel("Restaura um backup anterior do Games.db salvo em saves_backup/ (cria cópia de segurança do banco atual antes).")
+        restoreLbl.setWordWrap(True)
+        restoreRow.addWidget(restoreLbl, 1)
+        actLayout.addLayout(restoreRow)
+
         self.lblMaintenanceStatus = QLabel("")
         self.lblMaintenanceStatus.setWordWrap(True)
         self.lblMaintenanceStatus.setStyleSheet("font-size: 11px; font-weight: 600; padding: 2px 0;")
@@ -1273,6 +1299,70 @@ class ConfigDialog(QDialog):
             f"• Restaurados: <b>{res.get('restored_count', 0):,}</b><br>"
             f"• Removidos logicamente: <b>{res.get('soft_delete_count', 0):,}</b><br>"
             f"• Backup salvo em:<br><code>{bkp}</code>"
+        )
+
+    def onTriggerMergeShortcuts(self):
+        from aesgard.database import mergeLegacyShortcutDuplicates
+        res = mergeLegacyShortcutDuplicates()
+        if res.get("error"):
+            QMessageBox.warning(self, "Mesclar Atalhos", res["error"])
+            return
+        cnt = res.get("merged_count", 0)
+        plays = res.get("preserved_plays", 0)
+        self.lblMaintenanceStatus.setText(f"✅ {cnt} atalho(s) legado(s) mesclado(s) ({plays} execuções preservadas).")
+        self.lblMaintenanceStatus.setStyleSheet("color: #10b981; font-size: 11px; font-weight: bold;")
+        if self.dashboard:
+            if hasattr(self.dashboard, 'refreshStats'):
+                self.dashboard.refreshStats()
+            if hasattr(self.dashboard, 'refreshTable'):
+                self.dashboard.refreshTable()
+        QMessageBox.information(
+            self,
+            "Mesclagem Concluída",
+            f"Atalhos legados mesclados: <b>{cnt}</b><br>"
+            f"Execuções preservadas: <b>{plays}</b>"
+        )
+
+    def onTriggerRestoreBackup(self):
+        from PyQt6.QtWidgets import QInputDialog
+        from aesgard.database import listDatabaseBackups, restoreDatabaseBackup
+        backups = listDatabaseBackups()
+        if not backups:
+            QMessageBox.information(self, "Restaurar Backup", "Nenhum arquivo Games_backup_*.db encontrado em saves_backup/.")
+            return
+        labels = [f"{b['name']} ({b['size_bytes'] / (1024*1024):.1f} MB)" for b in backups]
+        choice, ok = QInputDialog.getItem(
+            self,
+            "Restaurar Backup do Banco",
+            "Escolha o backup para restaurar (um backup de segurança do estado atual será criado antes):",
+            labels, 0, False
+        )
+        if not ok or not choice:
+            return
+        selected = backups[labels.index(choice)]
+        reply = QMessageBox.warning(
+            self,
+            "Confirmar Restauração",
+            f"Restaurar o banco a partir de:<br><b>{selected['name']}</b>?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        res = restoreDatabaseBackup(selected["path"])
+        if not res.get("success"):
+            QMessageBox.warning(self, "Erro ao Restaurar", res.get("error", "Falha desconhecida."))
+            return
+        if self.dashboard:
+            if hasattr(self.dashboard, 'refreshStats'):
+                self.dashboard.refreshStats()
+            if hasattr(self.dashboard, 'refreshTable'):
+                self.dashboard.refreshTable()
+        QMessageBox.information(
+            self,
+            "Backup Restaurado",
+            f"Banco restaurado de:<br><b>{selected['name']}</b><br><br>"
+            f"Cópia de segurança salva em:<br><code>{res.get('safety_backup', '')}</code>"
         )
 
     def onTriggerSyncSources(self):

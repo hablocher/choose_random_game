@@ -20,8 +20,11 @@ from aesgard.gameutil import (
 )
 from aesgard.playnite import PLAYNITE_PREFIX
 from aesgard.database import (
-    findGameInfo, setFavorite, setFinished, getDatabaseStats,
+    findGameInfo, setFavorite, setFinished, setGameUserMeta, getGameUserMeta, getDatabaseStats,
     getInstalledGamesSet, getUninstalledGamesSet, getFavoriteGamesSet, getPlayedGamesSet
+)
+from aesgard.steam_reviews import (
+    get_cached_steam_review, fetch_steam_review, format_steam_badge_style
 )
 from aesgard.ui import formatDisplayName, detectPlatform, getPlatformColor, extractChannelHandle
 from aesgard.intel_dialog import GameIntelDialog
@@ -46,6 +49,7 @@ logger = logging.getLogger(__name__)
 class HeroCardWidget(QFrame):
     """Component for the primary random game spotlight card and associated actions."""
     hltbLoaded = pyqtSignal(int, str, str, str, object)
+    steamReviewLoaded = pyqtSignal(int, str, object)
 
     def __init__(self, dashboard, parent=None):
         super().__init__(parent)
@@ -55,10 +59,12 @@ class HeroCardWidget(QFrame):
         self._rouletteTimer = None
         self._rouletteTicks = 0
         self._hltbRequestSeq = 0
+        self._steamRequestSeq = 0
         self._hltbTimeoutTimer = QTimer(self)
         self._hltbTimeoutTimer.setSingleShot(True)
         self._hltbTimeoutTimer.timeout.connect(self._on_hltb_ui_timeout)
         self.hltbLoaded.connect(self._on_hltb_loaded)
+        self.steamReviewLoaded.connect(self._on_steam_review_loaded)
         self._build_ui()
 
     def _build_ui(self):
@@ -97,9 +103,14 @@ class HeroCardWidget(QFrame):
         self.platformBadge = QLabel("LOCAL")
         self.platformBadge.setObjectName("PlatformBadge")
 
+        self.steamBadge = QLabel("Steam: --")
+        self.steamBadge.setStyleSheet(format_steam_badge_style(-1))
+        self.steamBadge.setToolTip("Nota das avaliações da comunidade na Steam")
+
         badgeRow.addStretch()
         badgeRow.addWidget(self.installBadge)
         badgeRow.addWidget(self.platformBadge)
+        badgeRow.addWidget(self.steamBadge)
         badgeRow.addStretch()
         layout.addLayout(badgeRow)
 
@@ -156,6 +167,23 @@ class HeroCardWidget(QFrame):
         quickBar.addWidget(self.btnFinish, 1)
         quickBar.addWidget(self.btnOpenFolder, 1)
         layout.addLayout(quickBar)
+
+        # 4.5 Personal Rating & Play Status Row
+        metaEditRow = QHBoxLayout()
+        metaEditRow.setSpacing(6)
+        self.comboRating = QComboBox()
+        self.comboRating.addItems(["☆ Sem nota", "★ 1/5", "★★ 2/5", "★★★ 3/5", "★★★★ 4/5", "★★★★★ 5/5"])
+        self.comboRating.setToolTip("Sua avaliação pessoal para este jogo")
+        self.comboRating.currentIndexChanged.connect(self._onUserMetaChanged)
+
+        self.comboPlayStatus = QComboBox()
+        self.comboPlayStatus.addItems(["backlog", "playing", "paused", "dropped", "finished"])
+        self.comboPlayStatus.setToolTip("Status pessoal: backlog, playing, paused, dropped ou finished")
+        self.comboPlayStatus.currentIndexChanged.connect(self._onUserMetaChanged)
+
+        metaEditRow.addWidget(self.comboRating, 1)
+        metaEditRow.addWidget(self.comboPlayStatus, 1)
+        layout.addLayout(metaEditRow)
 
         # 5. Challenge Banner (dismissible)
         self.challengeBanner = QFrame()
@@ -255,7 +283,21 @@ class HeroCardWidget(QFrame):
         intelRow.addWidget(self.btnRecordHeroLive)
         layout.addLayout(intelRow)
 
-        # 9. Live Tools (Row 2)
+        # 9. Collapsible Live & Streaming Tools Drawer
+        self.btnToggleLiveTools = QPushButton("🎥 Ferramentas de Live ▸")
+        self.btnToggleLiveTools.setProperty("class", "ActionHubBtn")
+        self.btnToggleLiveTools.setCheckable(True)
+        self.btnToggleLiveTools.setChecked(False)
+        self.btnToggleLiveTools.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnToggleLiveTools.toggled.connect(self._onToggleLiveTools)
+        layout.addWidget(self.btnToggleLiveTools)
+
+        self.liveToolsContainer = QFrame()
+        self.liveToolsContainer.setStyleSheet("QFrame { background: transparent; border: none; }")
+        lt_layout = QVBoxLayout(self.liveToolsContainer)
+        lt_layout.setContentsMargins(0, 0, 0, 0)
+        lt_layout.setSpacing(6)
+
         liveRow = QHBoxLayout()
         liveRow.setSpacing(6)
 
@@ -273,9 +315,8 @@ class HeroCardWidget(QFrame):
         self.btnLiveBingo.clicked.connect(self.onOpenLiveBingo)
         liveRow.addWidget(self.btnLiveBingo)
 
-        layout.addLayout(liveRow)
+        lt_layout.addLayout(liveRow)
 
-        # 10. Extras & Streaming Tools (Row 3)
         extraRow = QHBoxLayout()
         extraRow.setSpacing(6)
 
@@ -301,17 +342,33 @@ class HeroCardWidget(QFrame):
         self.btnBackupSave.clicked.connect(self.onBackupCurrentSave)
         extraRow.addWidget(self.btnBackupSave)
 
-        layout.addLayout(extraRow)
+        lt_layout.addLayout(extraRow)
 
-        # 11. Twitch Chat Bot
         self.btnChatBot = QPushButton("💬 Conectar Bot Twitch")
         self.btnChatBot.setProperty("class", "ActionHubBtn")
         self.btnChatBot.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnChatBot.setToolTip("Conecta ao chat da Twitch para votação em tempo real")
         self.btnChatBot.clicked.connect(self.onToggleChatBot)
-        layout.addWidget(self.btnChatBot)
+        lt_layout.addWidget(self.btnChatBot)
+
+        self.liveToolsContainer.hide()
+        layout.addWidget(self.liveToolsContainer)
 
         layout.addStretch()
+
+    def _onToggleLiveTools(self, checked: bool):
+        self.liveToolsContainer.setVisible(checked)
+        self.btnToggleLiveTools.setText("🎥 Ferramentas de Live ▾" if checked else "🎥 Ferramentas de Live ▸")
+
+    def _onUserMetaChanged(self):
+        target = getattr(self.dashboard, 'currentChoice', None)
+        if not target or getattr(self, '_loadingUserMeta', False):
+            return
+        setGameUserMeta(
+            target,
+            user_rating=self.comboRating.currentIndex(),
+            play_status=self.comboPlayStatus.currentText()
+        )
 
     def updateHeroDisplay(self, gameEntry):
         if not gameEntry:
@@ -408,6 +465,32 @@ class HeroCardWidget(QFrame):
             self._apply_hltb_ui(None, display_name, platform)
             overlay_hltb = "--"
 
+        # Async Steam user review score badge
+        self._steamRequestSeq += 1
+        st_seq = self._steamRequestSeq
+        cached_st = get_cached_steam_review(display_name)
+        if cached_st is not None:
+            self._apply_steam_ui(cached_st)
+        else:
+            self.steamBadge.setText("Steam: ...")
+            self.steamBadge.setStyleSheet(format_steam_badge_style(-1))
+
+            def _fetch_steam_bg(seq, target_entry, name):
+                res = fetch_steam_review(name, timeout=3.5)
+                self.steamReviewLoaded.emit(seq, target_entry, res)
+
+            threading.Thread(target=_fetch_steam_bg, args=(st_seq, gameEntry, display_name), daemon=True).start()
+
+        # Load personal rating & play status without firing update slot
+        self._loadingUserMeta = True
+        try:
+            um = getGameUserMeta(gameEntry)
+            self.comboRating.setCurrentIndex(max(0, min(5, um.get("user_rating", 0))))
+            st_idx = self.comboPlayStatus.findText(um.get("play_status", "backlog"))
+            self.comboPlayStatus.setCurrentIndex(st_idx if st_idx >= 0 else 0)
+        finally:
+            self._loadingUserMeta = False
+
         info = findGameInfo(gameEntry)
         times_played = info[2] if info else 0
         finished = info[4] if info else 0
@@ -491,6 +574,25 @@ class HeroCardWidget(QFrame):
             update_overlay_game(display_name, platform, overlay_hltb)
         except Exception as e:
             logger.warning(f"Error rendering icon in dashboard: {e}")
+
+    def _apply_steam_ui(self, data):
+        pct = (data or {}).get("positive_pct", -1)
+        total = (data or {}).get("total_reviews", 0)
+        desc = (data or {}).get("review_desc", "")
+        if pct >= 0 and total > 0:
+            self.steamBadge.setText(f"👍 {pct}%")
+            self.steamBadge.setStyleSheet(format_steam_badge_style(pct))
+            self.steamBadge.setToolTip(f"Steam: {pct}% positivas ({total:,} avaliações)\n{desc}")
+        else:
+            self.steamBadge.setText("Steam: --")
+            self.steamBadge.setStyleSheet(format_steam_badge_style(-1))
+            self.steamBadge.setToolTip("Avaliações Steam não encontradas para este título.")
+
+    def _on_steam_review_loaded(self, req_seq: int, target_entry: str, data):
+        if req_seq != self._steamRequestSeq:
+            return
+        if getattr(self.dashboard, 'currentChoice', None) == target_entry:
+            self._apply_steam_ui(data)
 
     def _apply_hltb_ui(self, data, display_name: str, platform: str):
         if data:

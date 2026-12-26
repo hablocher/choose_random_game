@@ -61,7 +61,7 @@ class GotyView(QWidget):
 
         # Cover Frame
         imgFrame = QFrame()
-        imgFrame.setStyleSheet("background-color: #0d0f14; border: 1px solid #242b3b; border-radius: 12px;")
+        imgFrame.setStyleSheet("background-color: #080d14; border: 1px solid #1c324b; border-radius: 12px;")
         imgLayout = QVBoxLayout(imgFrame)
         imgLayout.setContentsMargins(6, 6, 6, 6)
 
@@ -130,7 +130,7 @@ class GotyView(QWidget):
 
         # Lower Table: Full GOTY History
         tableContainer = QFrame()
-        tableContainer.setStyleSheet("background-color: #12151d; border: 1px solid #242b3b; border-radius: 12px; padding: 12px;")
+        tableContainer.setStyleSheet("background-color: #0b131f; border: 1px solid #1c324b; border-radius: 12px; padding: 12px;")
         tLayout = QVBoxLayout(tableContainer)
         tLayout.setSpacing(8)
 
@@ -202,7 +202,7 @@ class GotyView(QWidget):
         is_inst = goty['is_installed']
         if is_inst:
             self.gotyInstalledBadge.setText("✔ INSTALADO NO SEU PC")
-            self.gotyInstalledBadge.setStyleSheet("background-color: #00b894; color: #0d0f14; border-radius: 6px; padding: 4px 10px; font-weight: bold;")
+            self.gotyInstalledBadge.setStyleSheet("background-color: #00b894; color: #080d14; border-radius: 6px; padding: 4px 10px; font-weight: bold;")
             self.btnGotyPlay.setEnabled(True)
             self.btnGotyPlay.setText("▶  JOGAR GOTY INSTALADO")
             self.btnGotyPlay.setStyleSheet("")
