@@ -190,7 +190,7 @@ class ChatChoiceView(QWidget):
             btnIntelOpt.setCursor(Qt.CursorShape.PointingHandCursor)
             btnIntelOpt.setStyleSheet("""
                 QPushButton {
-                    background-color: #1a202c;
+                    background-color: #101a28;
                     border: 1px solid #334155;
                     color: #e2e8f0;
                     font-family: 'Segoe UI', Arial, sans-serif;

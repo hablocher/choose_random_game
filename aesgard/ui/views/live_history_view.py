@@ -100,7 +100,7 @@ class LiveHistoryView(QWidget):
 
         # Add Live Entry Bar
         entryFrame = QFrame()
-        entryFrame.setStyleSheet("background-color: #12151d; border: 1px solid #242b3b; border-radius: 10px; padding: 10px;")
+        entryFrame.setStyleSheet("background-color: #0b131f; border: 1px solid #1c324b; border-radius: 10px; padding: 10px;")
         eLayout = QHBoxLayout(entryFrame)
         eLayout.setSpacing(10)
 

@@ -4,19 +4,20 @@ Database Browser (Biblioteca do Território) Component for Canino Gaming.
 Features real-time search, status filtering, table sorting, right-click context menu, and direct launch.
 """
 import logging
+import threading
 from PyQt6.QtWidgets import (
     QFrame, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit, QComboBox,
     QTableWidget, QTableWidgetItem, QHeaderView, QPushButton, QMessageBox, QMenu
 )
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QFont, QColor
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QFont, QColor, QPixmap, QImage
 
 from aesgard.database import (
     getGamesList, countGamesList, getSourceSummary, findGameInfo, setFavorite, setFinished,
     softDeleteGames, restoreGames, hardDeleteGames, cleanDeletedWithoutHistory
 )
 from aesgard.ui import formatDisplayName, detectPlatform, getPlatformColor
-from aesgard.gameutil import executeGame, installGame, openGameFolder
+from aesgard.gameutil import executeGame, installGame, openGameFolder, findGameIcon
 from aesgard.intel_dialog import GameIntelDialog
 
 logger = logging.getLogger(__name__)
@@ -24,16 +25,20 @@ logger = logging.getLogger(__name__)
 
 class DatabaseBrowserWidget(QFrame):
     """Component for browsing, searching, filtering, and managing active & logically removed games."""
+    previewCoverReady = pyqtSignal(int, object)
+
     def __init__(self, dashboard, parent=None):
         super().__init__(parent)
         self.dashboard = dashboard
         self._pageSize = 300
         self._currentLimit = self._pageSize
         self._totalMatching = 0
+        self._previewSeq = 0
         self._searchTimer = QTimer(self)
         self._searchTimer.setSingleShot(True)
         self._searchTimer.setInterval(200)
         self._searchTimer.timeout.connect(self._resetAndRefresh)
+        self.previewCoverReady.connect(self._onPreviewCoverReady)
         self._build_ui()
 
     def _build_ui(self):
@@ -153,6 +158,30 @@ class DatabaseBrowserWidget(QFrame):
         self.table.customContextMenuRequested.connect(self.onTableContextMenu)
 
         layout.addWidget(self.table, 1)
+
+        # 2.5 Compact selected-game cover preview strip
+        self.previewStrip = QFrame()
+        self.previewStrip.setStyleSheet(
+            "QFrame { background-color: #09101a; border: 1px solid #1c324b; border-radius: 10px; padding: 6px 10px; }"
+        )
+        pv_l = QHBoxLayout(self.previewStrip)
+        pv_l.setContentsMargins(6, 4, 6, 4)
+        pv_l.setSpacing(12)
+        self.lblPreviewCover = QLabel()
+        self.lblPreviewCover.setFixedSize(56, 56)
+        self.lblPreviewCover.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lblPreviewCover.setStyleSheet("background-color: #060c16; border: 1px solid #1f354e; border-radius: 6px;")
+        pv_l.addWidget(self.lblPreviewCover)
+        pv_text = QVBoxLayout()
+        pv_text.setSpacing(2)
+        self.lblPreviewTitle = QLabel("Selecione um jogo para ver a capa")
+        self.lblPreviewTitle.setStyleSheet("color: #f0f6fc; font-weight: bold; font-size: 12px;")
+        self.lblPreviewMeta = QLabel("")
+        self.lblPreviewMeta.setStyleSheet("color: #7dd3fc; font-size: 11px;")
+        pv_text.addWidget(self.lblPreviewTitle)
+        pv_text.addWidget(self.lblPreviewMeta)
+        pv_l.addLayout(pv_text, 1)
+        layout.addWidget(self.previewStrip)
 
         # 3. Bottom Actions
         botRow = QHBoxLayout()
@@ -383,20 +412,44 @@ class DatabaseBrowserWidget(QFrame):
     def onFilterChanged(self, idx):
         self._resetAndRefresh()
 
+    def _onPreviewCoverReady(self, seq: int, qimg):
+        if seq != self._previewSeq or qimg is None:
+            return
+        pix = QPixmap.fromImage(qimg).scaled(
+            54, 54, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+        )
+        self.lblPreviewCover.setPixmap(pix)
+
     def onTableSelectionChanged(self):
         row = self.table.currentRow()
         if row >= 0:
             item = self.table.item(row, 0)
             if item:
+                target = item.data(Qt.ItemDataRole.UserRole)
                 is_installed = item.data(Qt.ItemDataRole.UserRole + 1)
                 if is_installed is None:
-                    target = item.data(Qt.ItemDataRole.UserRole)
                     info = findGameInfo(target)
                     is_installed = (info[6] == 1) if (info and len(info) >= 7) else 1
-                if is_installed:
-                    self.btnPlaySelected.setText("▶ Jogar Selecionado")
-                else:
-                    self.btnPlaySelected.setText("📥 Instalar Selecionado")
+                self.btnPlaySelected.setText("▶ Jogar Selecionado" if is_installed else "📥 Instalar Selecionado")
+
+                self.lblPreviewTitle.setText(formatDisplayName(target))
+                self.lblPreviewMeta.setText(f"{detectPlatform(target)} • {'✔ Instalado' if is_installed else '⏳ Não instalado'}")
+                self._previewSeq += 1
+                seq = self._previewSeq
+
+                def _load_pv(rseq, entry):
+                    try:
+                        pil_img = findGameIcon(entry, coverSize=(80, 80))
+                        if pil_img is None:
+                            return
+                        pil_img = pil_img.convert("RGBA")
+                        raw = pil_img.tobytes("raw", "RGBA")
+                        qimg = QImage(raw, pil_img.size[0], pil_img.size[1], QImage.Format.Format_RGBA8888).copy()
+                        self.previewCoverReady.emit(rseq, qimg)
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_load_pv, args=(seq, target), daemon=True).start()
 
     def onPlaySelected(self):
         row = self.table.currentRow()

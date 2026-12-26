@@ -15,7 +15,7 @@ from PyQt6.QtGui import (
 )
 from PyQt6.QtWidgets import (
     QDialog, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
-    QSizePolicy
+    QSizePolicy, QCheckBox
 )
 
 from aesgard.ui import formatDisplayName, detectPlatform
@@ -419,11 +419,16 @@ class WheelPanelWidget(QFrame):
     with a calm After Dark 'Flying Toasters' inspired background using the slice covers."""
     winnerSelected = pyqtSignal(str)
     refreshRequested = pyqtSignal()
+    onlyInstalledToggled = pyqtSignal(bool)
+    skipRequested = pyqtSignal(str)
 
     def __init__(self, candidates: list[str], parent=None):
         super().__init__(parent)
         self.candidates = list(candidates) if candidates else []
         self.winner = None
+        self._history: list[str] = []
+        self._history_idx = -1
+        self._bg_paused = False
         self.setObjectName("WheelPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
@@ -498,7 +503,7 @@ class WheelPanelWidget(QFrame):
             self._bg_timer.stop()
 
     def _step_bg(self):
-        if not self._flyers:
+        if self._bg_paused or not self._flyers:
             return
         w = max(self.width(), 1)
         h = max(self.height(), 1)
@@ -631,9 +636,22 @@ class WheelPanelWidget(QFrame):
 
         # Header
         headerRow = QHBoxLayout()
+        headerRow.setSpacing(8)
         title = QLabel("🎡 RODA DA FORTUNA")
         title.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
         title.setStyleSheet("color: #38bdf8; letter-spacing: 0.8px;")
+
+        self.chkOnlyInstalled = QCheckBox("✔ Só instalados")
+        self.chkOnlyInstalled.setChecked(True)
+        self.chkOnlyInstalled.setToolTip("Quando marcado, a roleta sorteia apenas jogos instalados no PC")
+        self.chkOnlyInstalled.setStyleSheet("color: #7dd3fc; font-weight: bold; font-size: 11px;")
+        self.chkOnlyInstalled.toggled.connect(self.onlyInstalledToggled.emit)
+
+        self.btnToggleBg = QPushButton("⏸ Fundo")
+        self.btnToggleBg.setObjectName("BtnSecondary")
+        self.btnToggleBg.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnToggleBg.setToolTip("Pausa ou retoma a animação das capas voadoras")
+        self.btnToggleBg.clicked.connect(self.toggle_bg_animation)
 
         self.lblCount = QLabel(f"{len(self.candidates)} presas na roleta")
         self.lblCount.setStyleSheet(
@@ -643,6 +661,8 @@ class WheelPanelWidget(QFrame):
 
         headerRow.addWidget(title)
         headerRow.addStretch()
+        headerRow.addWidget(self.chkOnlyInstalled)
+        headerRow.addWidget(self.btnToggleBg)
         headerRow.addWidget(self.lblCount)
         layout.addLayout(headerRow)
 
@@ -702,7 +722,44 @@ class WheelPanelWidget(QFrame):
         self.btnRefresh.clicked.connect(self.refreshRequested.emit)
         btnRow.addWidget(self.btnRefresh, 1)
 
+        self.btnSkip = QPushButton("⏭ Pular")
+        self.btnSkip.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnSkip.setFixedHeight(42)
+        self.btnSkip.setObjectName("BtnSecondary")
+        self.btnSkip.setToolTip("Ignora o jogo atual nesta sessão e atualiza a roleta (não altera o banco)")
+        self.btnSkip.clicked.connect(self._on_skip_clicked)
+        btnRow.addWidget(self.btnSkip)
+
+        self.btnHistoryPrev = QPushButton("◀ Anterior")
+        self.btnHistoryPrev.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnHistoryPrev.setFixedHeight(42)
+        self.btnHistoryPrev.setObjectName("BtnSecondary")
+        self.btnHistoryPrev.setEnabled(False)
+        self.btnHistoryPrev.setToolTip("Volta ao jogo sorteado anteriormente nesta sessão")
+        self.btnHistoryPrev.clicked.connect(self._on_history_prev)
+        btnRow.addWidget(self.btnHistoryPrev)
+
         layout.addLayout(btnRow)
+
+    def toggle_bg_animation(self):
+        self._bg_paused = not self._bg_paused
+        self.btnToggleBg.setText("▶ Fundo" if self._bg_paused else "⏸ Fundo")
+
+    def _on_skip_clicked(self):
+        target = self.winner or (self.candidates[0] if self.candidates else "")
+        if target:
+            self.skipRequested.emit(target)
+
+    def _on_history_prev(self):
+        if self._history_idx > 0:
+            self._history_idx -= 1
+            prev_game = self._history[self._history_idx]
+            self.winner = prev_game
+            name = formatDisplayName(prev_game)
+            plat = detectPlatform(prev_game)
+            self.lblResult.setText(f"↩ HISTÓRICO: {name} [{plat}]")
+            self.btnHistoryPrev.setEnabled(self._history_idx > 0)
+            self.winnerSelected.emit(prev_game)
 
     def set_candidates(self, candidates: list[str]):
         self.candidates = list(candidates) if candidates else []
@@ -743,6 +800,12 @@ class WheelPanelWidget(QFrame):
 
     def _on_spin_finished(self, winner: str):
         self.winner = winner
+        if winner and (not self._history or self._history[-1] != winner):
+            self._history.append(winner)
+            if len(self._history) > 10:
+                self._history = self._history[-10:]
+        self._history_idx = len(self._history) - 1
+        self.btnHistoryPrev.setEnabled(self._history_idx > 0)
         self.btnSpin.setEnabled(True)
         self.btnRefresh.setEnabled(True)
         name = formatDisplayName(winner)

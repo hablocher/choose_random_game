@@ -603,10 +603,13 @@ class GamingDashboard(QMainWindow):
         splitter.addWidget(self.hero_card)
 
         # Centerpiece Wheel of Fortune Panel (Right/Center: Always visible on main screen)
-        self.wheel_panel = WheelPanelWidget(self.sampleWheelCandidates(), self)
+        self._sessionSkippedGames = set()
+        self.wheel_panel = WheelPanelWidget(self.sampleWheelCandidates(only_installed=True), self)
         self.wheel_panel.setMinimumWidth(460)
         self.wheel_panel.winnerSelected.connect(self.updateHeroDisplay)
         self.wheel_panel.refreshRequested.connect(self.refreshWheelCandidates)
+        self.wheel_panel.onlyInstalledToggled.connect(lambda _: self.refreshWheelCandidates())
+        self.wheel_panel.skipRequested.connect(self._onSkipWheelGame)
         splitter.addWidget(self.wheel_panel)
 
         splitter.setSizes([380, 820])
@@ -615,11 +618,32 @@ class GamingDashboard(QMainWindow):
         layout.addWidget(splitter, 1)
         return widget
 
-    def sampleWheelCandidates(self, pool=None, count=12):
+    def _onSkipWheelGame(self, gameEntry: str):
+        if gameEntry:
+            self._sessionSkippedGames.add(gameEntry)
+        self.refreshWheelCandidates()
+
+    def sampleWheelCandidates(self, pool=None, count=12, only_installed=None):
         source = pool if pool else self.content
         if not source:
             return []
         clean = [g[0] if isinstance(g, (tuple, list)) else g for g in source]
+        skipped = getattr(self, '_sessionSkippedGames', set())
+        if skipped:
+            filtered = [g for g in clean if g not in skipped]
+            if filtered:
+                clean = filtered
+        if only_installed is None and hasattr(self, 'wheel_panel') and hasattr(self.wheel_panel, 'chkOnlyInstalled'):
+            only_installed = self.wheel_panel.chkOnlyInstalled.isChecked()
+        if only_installed:
+            try:
+                from aesgard.database import getInstalledGamesSet
+                inst_set = getInstalledGamesSet()
+                inst_pool = [g for g in clean if g in inst_set]
+                if inst_pool:
+                    clean = inst_pool
+            except Exception:
+                pass
         return random.sample(clean, min(count, len(clean)))
 
     def refreshWheelCandidates(self, pool=None):
