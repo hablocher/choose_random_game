@@ -189,8 +189,16 @@ class GamingDashboard(QMainWindow):
         self._scSpin = QShortcut(QKeySequence("Space"), self)
         self._scSpin.setContext(Qt.ShortcutContext.WindowShortcut)
         self._scSpin.activated.connect(self._onSpaceSpin)
+        self._scFullscreen = QShortcut(QKeySequence("F11"), self)
+        self._scFullscreen.activated.connect(self._toggleFullscreen)
 
         self.centerOnScreen()
+
+    def _toggleFullscreen(self):
+        if self.isFullScreen():
+            self.showNormal()
+        else:
+            self.showFullScreen()
 
     def _focusLibrarySearch(self):
         self.switchView(5)
@@ -571,11 +579,10 @@ class GamingDashboard(QMainWindow):
         self.hero_card.setMaximumWidth(460)
         splitter.addWidget(self.hero_card)
 
-        # Centerpiece Wheel of Fortune Panel (Right/Center: Always visible on main screen)
+        # Centerpiece Wheel of Fortune Panel (100% independent from HeroCardWidget)
         self._sessionSkippedGames = set()
         self.wheel_panel = WheelPanelWidget(self.sampleWheelCandidates(only_installed=True), self)
         self.wheel_panel.setMinimumWidth(460)
-        self.wheel_panel.winnerSelected.connect(self.updateHeroDisplay)
         self.wheel_panel.playRequested.connect(self._onPlayWheelWinner)
         self.wheel_panel.refreshRequested.connect(self.refreshWheelCandidates)
         self.wheel_panel.onlyInstalledToggled.connect(lambda _: self.refreshWheelCandidates())
@@ -589,11 +596,35 @@ class GamingDashboard(QMainWindow):
         return widget
 
     def _onPlayWheelWinner(self, gameEntry: str):
+        """Launches or installs the wheel's winner directly without altering HeroCardWidget."""
         if not gameEntry:
             return
-        self.updateHeroDisplay(gameEntry)
-        if hasattr(self, 'hero_card') and hasattr(self.hero_card, 'onPlayHero'):
-            self.hero_card.onPlayHero()
+        from aesgard.database import findGameInfo
+        from aesgard.gameutil import executeGame, installGame
+        info = findGameInfo(gameEntry)
+        is_installed = (info[6] == 1) if (info and len(info) >= 7) else 1
+        if is_installed:
+            logger.info(f"Launching wheel winner directly: {gameEntry}")
+            self.startGameplaySession(gameEntry)
+            executeGame(gameEntry, getattr(self, 'steamOwnedGames', []))
+        else:
+            logger.info(f"Installing wheel winner directly: {gameEntry}")
+            if installGame(gameEntry):
+                self.startInstallMonitor(gameEntry)
+                QMessageBox.information(
+                    self,
+                    "Instalação Acionada",
+                    f"A instalação foi acionada:<br><br><b>{formatDisplayName(gameEntry)}</b><br><br>"
+                    f"O app irá avisar automaticamente quando terminar."
+                )
+            else:
+                QMessageBox.warning(
+                    self,
+                    "Instalação",
+                    f"Não foi possível iniciar a instalação automaticamente para:<br><br><b>{formatDisplayName(gameEntry)}</b>"
+                )
+        self.refreshStats()
+        self.refreshTable()
 
     def _onSkipWheelGame(self, gameEntry: str):
         if gameEntry:
@@ -632,45 +663,35 @@ class GamingDashboard(QMainWindow):
             self.wheel_panel.set_candidates(self.sampleWheelCandidates(pool))
 
     def onApplyLiveTheme(self, mode):
+        """Updates the Presa Sorteada filter selection without triggering an automatic reroll."""
         if not hasattr(self, 'hero_card'):
             return
+        self.hero_card._pendingBacklogFilter = (mode == "backlog")
         combo = getattr(self.hero_card, 'comboRerollFilter', None)
-        if mode == "all" and combo:
-            combo.setCurrentIndex(0)
-        elif mode == "emulators" and combo:
-            idx = combo.findText("Emuladores", Qt.MatchFlag.MatchContains)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
-        elif mode == "retro" and combo:
-            idx = combo.findText("eXoDOS", Qt.MatchFlag.MatchContains)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
-        elif mode == "modern" and combo:
-            idx = combo.findText("Playnite", Qt.MatchFlag.MatchContains)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
-        elif mode == "favorites" and combo:
-            idx = combo.findText("Favoritos", Qt.MatchFlag.MatchContains)
-            if idx >= 0:
-                combo.setCurrentIndex(idx)
-            else:
-                self.hero_card.onRerollHero()
+        if not combo:
             return
-        elif mode == "backlog":
-            played_names = getPlayedGamesSet()
-            zeros = [g for g in self.content if g not in played_names]
-            if zeros:
-                sample_size = getattr(self.config, 'randomSampleSize', 25)
-                new_choice = chooseGame(zeros, sampleSize=sample_size)
-                if self.chkRoulette.isChecked():
-                    self.hero_card.startRouletteAnimation(lambda: self.updateHeroDisplay(new_choice))
-                else:
-                    self.updateHeroDisplay(new_choice)
-            else:
-                QMessageBox.information(self, "Tema da Live", "Parabéns! Todos os jogos já foram jogados pelo menos uma vez.")
-            return
-
-        self.hero_card.onRerollHero()
+        combo.blockSignals(True)
+        try:
+            if mode == "all":
+                combo.setCurrentIndex(0)
+            elif mode == "emulators":
+                idx = combo.findText("Emuladores", Qt.MatchFlag.MatchContains)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+            elif mode == "retro":
+                idx = combo.findText("eXoDOS", Qt.MatchFlag.MatchContains)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+            elif mode == "modern":
+                idx = combo.findText("Playnite", Qt.MatchFlag.MatchContains)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+            elif mode == "favorites":
+                idx = combo.findText("Favoritos", Qt.MatchFlag.MatchContains)
+                if idx >= 0:
+                    combo.setCurrentIndex(idx)
+        finally:
+            combo.blockSignals(False)
 
     # -------------------------------------------------------------
     # State Coordination & Delegate Methods
@@ -937,5 +958,6 @@ def showDashboard(choosedGame, steamOwnedGames, content, config):
         app = QApplication(sys.argv)
 
     dashboard = GamingDashboard(content, choosedGame, steamOwnedGames, config)
-    dashboard.show()
+    dashboard.setWindowFlags(dashboard.windowFlags() | Qt.WindowType.FramelessWindowHint)
+    dashboard.showFullScreen()
     app.exec()

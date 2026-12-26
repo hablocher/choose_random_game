@@ -29,6 +29,7 @@ class SpinningWheelWidget(QWidget):
     winner glow, glass reflection, and smooth ease-out physics."""
     spinFinished = pyqtSignal(str)
     coverReady = pyqtSignal(int, str, object)  # (generation, game_entry, QImage)
+    allCoversLoaded = pyqtSignal(int)          # (generation)
 
     # Caninos Brancos Arctic, Northern Lights & Klondike Gold palette
     PALETTE = [
@@ -93,6 +94,7 @@ class SpinningWheelWidget(QWidget):
             try:
                 from aesgard.gameutil import findGameIcon
             except Exception:
+                self.allCoversLoaded.emit(gen)
                 return
             for entry in targets:
                 if gen != self._cover_gen:
@@ -112,6 +114,8 @@ class SpinningWheelWidget(QWidget):
                     self.coverReady.emit(gen, entry, qimg)
                 except Exception as exc:
                     logger.debug(f"Wheel cover load skipped for '{entry}': {exc}")
+            if gen == self._cover_gen:
+                self.allCoversLoaded.emit(gen)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -439,6 +443,10 @@ class WheelPanelWidget(QFrame):
         self._flyers: list[dict] = []
         self._fly_rng = random.Random()
         self._bg_seeded = False
+        self._bg_blink_phase = 0.0
+        self._is_loading_covers = bool(self.candidates)
+        self._loader_t = 0.0          # 0..4 perimeter progress around the 4 corners
+        self._loader_wing_phase = 0.0
 
         self._bg_timer = QTimer(self)
         self._bg_timer.setInterval(40)  # smooth 25 FPS
@@ -513,15 +521,95 @@ class WheelPanelWidget(QFrame):
         if hasattr(self, '_bg_timer') and self._bg_timer:
             self._bg_timer.stop()
 
+    def _activate_winner_bounce(self, winner: str):
+        """Detaches the winning flyer from the normal stream, places it at a corner,
+        and starts its own independent bouncing flow inside the panel."""
+        w = max(self.width(), 400)
+        h = max(self.height(), 300)
+        for f in self._flyers:
+            if f["entry"] == winner:
+                f["bouncing"] = True
+                pad_x = f["size"] * 0.92
+                pad_y = f["size"] * 0.62
+                min_x, max_x = pad_x, max(pad_x + 1, w - pad_x)
+                min_y, max_y = pad_y, max(pad_y + 1, h - pad_y)
+                # Start strictly at one of the 4 corners and launch inward
+                corners = [
+                    (min_x, min_y, 1, 1),
+                    (max_x, min_y, -1, 1),
+                    (min_x, max_y, 1, -1),
+                    (max_x, max_y, -1, -1),
+                ]
+                cx, cy, dx, dy = self._fly_rng.choice(corners)
+                f["x"] = cx
+                f["y"] = cy
+                base_angle = math.atan2(dy, dx) + self._fly_rng.uniform(-0.25, 0.25)
+                speed = self._fly_rng.uniform(3.4, 4.6)
+                f["vx"] = abs(math.cos(base_angle) * speed) * dx
+                f["vy"] = abs(math.sin(base_angle) * speed) * dy
+            elif f.get("bouncing"):
+                f["bouncing"] = False
+                spd = 0.75 + 1.15 * f["depth"]
+                f["vx"] = -spd
+                f["vy"] = spd * 0.68
+
     def _step_bg(self):
-        if self._bg_paused or not self._flyers:
+        if self._bg_paused:
             return
+        # Advance perimeter loading flying toaster while covers are loading
+        if self._is_loading_covers:
+            self._loader_t = (self._loader_t + 0.032) % 4.0
+            self._loader_wing_phase = (self._loader_wing_phase + 0.35) % (2.0 * math.pi)
+            if not self._flyers:
+                self.update()
+                return
+        if not self._flyers:
+            return
+        # Gentle sinusoidal pulse for the winning flying toaster (~1.6s breathe cycle)
+        self._bg_blink_phase = (self._bg_blink_phase + 0.16) % (2.0 * math.pi)
         w = max(self.width(), 1)
         h = max(self.height(), 1)
         for f in self._flyers:
             f["x"] += f["vx"]
             f["y"] += f["vy"]
             f["wing_phase"] = (f["wing_phase"] + f["wing_speed"]) % (2.0 * math.pi)
+
+            if f.get("bouncing") and self.winner and f["entry"] == self.winner and not self.wheel.is_spinning:
+                # Independent bounce inside window bounds — NEVER leaves the panel!
+                pad_x = f["size"] * 0.92
+                pad_y = f["size"] * 0.62
+                min_x, max_x = pad_x, max(pad_x + 1, w - pad_x)
+                min_y, max_y = pad_y, max(pad_y + 1, h - pad_y)
+                bounced = False
+                if f["x"] <= min_x:
+                    f["x"] = min_x
+                    f["vx"] = abs(f["vx"])
+                    bounced = True
+                elif f["x"] >= max_x:
+                    f["x"] = max_x
+                    f["vx"] = -abs(f["vx"])
+                    bounced = True
+                if f["y"] <= min_y:
+                    f["y"] = min_y
+                    f["vy"] = abs(f["vy"])
+                    bounced = True
+                elif f["y"] >= max_y:
+                    f["y"] = max_y
+                    f["vy"] = -abs(f["vy"])
+                    bounced = True
+                if bounced:
+                    # Slight random deflection on bounce so path stays lively & unpredictable
+                    speed = max(2.6, min(4.8, math.hypot(f["vx"], f["vy"])))
+                    ang = math.atan2(f["vy"], f["vx"]) + self._fly_rng.uniform(-0.35, 0.35)
+                    f["vx"] = math.cos(ang) * speed
+                    f["vy"] = math.sin(ang) * speed
+                    # Ensure velocity still points inward
+                    if (f["x"] <= min_x and f["vx"] < 0) or (f["x"] >= max_x and f["vx"] > 0):
+                        f["vx"] = -f["vx"]
+                    if (f["y"] <= min_y and f["vy"] < 0) or (f["y"] >= max_y and f["vy"] > 0):
+                        f["vy"] = -f["vy"]
+                continue
+
             margin = f["size"] + 48
             if f["x"] < -margin or f["y"] > h + margin:
                 # Respawn at top-right preferring covers not currently on screen
@@ -572,7 +660,22 @@ class WheelPanelWidget(QFrame):
         painter.save()
         painter.translate(f["x"], f["y"] + bob_y)
         painter.rotate(f["tilt"])
-        painter.setOpacity(0.36 + 0.32 * depth)  # clearly visible (0.54 .. 0.68)
+
+        is_winner_flyer = bool(self.winner and f["entry"] == self.winner and not self.wheel.is_spinning)
+        pulse = 0.5 + 0.5 * math.sin(self._bg_blink_phase) if is_winner_flyer else 0.0
+        if is_winner_flyer:
+            painter.setOpacity(0.55 + 0.45 * pulse)  # smooth visible blink/glow
+            # Soft golden winner halo behind the flying toaster
+            halo_r = size * (0.78 + 0.18 * pulse)
+            halo = QRadialGradient(QPointF(0, 0), halo_r)
+            halo.setColorAt(0.0, QColor(251, 191, 36, int(130 + 95 * pulse)))
+            halo.setColorAt(0.55, QColor(254, 240, 138, int(60 + 60 * pulse)))
+            halo.setColorAt(1.0, QColor(251, 191, 36, 0))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QBrush(halo))
+            painter.drawEllipse(QPointF(0, 0), halo_r, halo_r)
+        else:
+            painter.setOpacity(0.36 + 0.32 * depth)  # normal depth opacity
 
         # Draw left & right flapping wings behind the cover
         self._draw_wing(painter, -size * 0.44, -size * 0.04, size, -1, flap)
@@ -593,8 +696,12 @@ class WheelPanelWidget(QFrame):
         painter.drawPixmap(cover_rect, pix, QRectF(0, 0, pix.width(), pix.height()))
         painter.restore()
 
-        # Crisp metallic/ice rim border
-        painter.setPen(QPen(QColor("#7dd3fc"), 1.6))
+        # Crisp metallic/ice rim border (golden pulsing glow on winner)
+        if is_winner_flyer:
+            rim_color = QColor("#fef08a") if pulse > 0.5 else QColor("#fbbf24")
+            painter.setPen(QPen(rim_color, 2.8 + 1.4 * pulse))
+        else:
+            painter.setPen(QPen(QColor("#7dd3fc"), 1.6))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(cover_rect, 8, 8)
 
@@ -622,6 +729,10 @@ class WheelPanelWidget(QFrame):
         # Draw Flying Covers (sorted back-to-front by depth)
         for f in self._flyers:
             self._draw_flying_cover(painter, f)
+
+        # Draw perimeter Loading Flying Toaster while slice covers are still loading
+        if self._is_loading_covers:
+            self._draw_loading_toaster(painter)
 
         # Very light edge vignette so flyers stay clearly visible while edges frame nicely
         vig = QRadialGradient(QPointF(self.width() / 2.0, self.height() / 2.0), max(self.width(), self.height()) * 0.72)
@@ -677,6 +788,7 @@ class WheelPanelWidget(QFrame):
         # Responsive Spinning Wheel centerpiece
         self.wheel = SpinningWheelWidget(self.candidates, self)
         self.wheel.spinFinished.connect(self._on_spin_finished)
+        self.wheel.allCoversLoaded.connect(self._on_all_covers_loaded)
         layout.addWidget(self.wheel, 1)
 
         # Result Banner
@@ -793,6 +905,7 @@ class WheelPanelWidget(QFrame):
             self._history_idx -= 1
             prev_game = self._history[self._history_idx]
             self.winner = prev_game
+            self._activate_winner_bounce(prev_game)
             self.btnPlayWinner.setEnabled(True)
             name = formatDisplayName(prev_game)
             plat = detectPlatform(prev_game)
@@ -800,8 +913,72 @@ class WheelPanelWidget(QFrame):
             self.btnHistoryPrev.setEnabled(self._history_idx > 0)
             self.winnerSelected.emit(prev_game)
 
+    def _draw_loading_toaster(self, painter: QPainter):
+        """Draws a cute cyan/gold loading flying toaster running around the 4 corners."""
+        w = max(self.width(), 200)
+        h = max(self.height(), 200)
+        pad_x, pad_y = 48.0, 42.0
+        min_x, max_x = pad_x, max(pad_x + 1, w - pad_x)
+        min_y, max_y = pad_y, max(pad_y + 1, h - pad_y)
+
+        t = self._loader_t % 4.0
+        if t < 1.0:
+            x, y = min_x + (max_x - min_x) * t, min_y
+        elif t < 2.0:
+            u = t - 1.0
+            x, y = max_x, min_y + (max_y - min_y) * u
+        elif t < 3.0:
+            u = t - 2.0
+            x, y = max_x - (max_x - min_x) * u, max_y
+        else:
+            u = t - 3.0
+            x, y = min_x, max_y - (max_y - min_y) * u
+
+        size = 38.0
+        flap = math.sin(self._loader_wing_phase)
+
+        painter.save()
+        painter.translate(x, y - flap * 2.0)
+
+        # Soft cyan loading glow
+        halo = QRadialGradient(QPointF(0, 0), size * 0.95)
+        halo.setColorAt(0.0, QColor(56, 189, 248, 175))
+        halo.setColorAt(1.0, QColor(56, 189, 248, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QBrush(halo))
+        painter.drawEllipse(QPointF(0, 0), size * 0.95, size * 0.95)
+
+        # Tiny flapping wings
+        self._draw_wing(painter, -size * 0.42, 0, size, -1, flap)
+        self._draw_wing(painter, size * 0.42, 0, size, 1, flap)
+
+        # Toaster body
+        body = QRectF(-size * 0.46, -size * 0.40, size * 0.92, size * 0.80)
+        body_grad = QLinearGradient(body.topLeft(), body.bottomRight())
+        body_grad.setColorAt(0.0, QColor("#0ea5e9"))
+        body_grad.setColorAt(1.0, QColor("#1e3a8a"))
+        painter.setPen(QPen(QColor("#fef08a"), 2.0))
+        painter.setBrush(QBrush(body_grad))
+        painter.drawRoundedRect(body, 8, 8)
+
+        painter.setPen(QColor("#ffffff"))
+        painter.setFont(QFont("Segoe UI Emoji", 13))
+        painter.drawText(body, Qt.AlignmentFlag.AlignCenter, "⏳")
+
+        painter.restore()
+
+    def _on_all_covers_loaded(self, gen: int):
+        if gen == self.wheel._cover_gen:
+            self._is_loading_covers = False
+            self.update()
+
     def set_candidates(self, candidates: list[str]):
         self.candidates = list(candidates) if candidates else []
+        self._is_loading_covers = bool(self.candidates)
+        self._loader_t = 0.0
+        if self.winner and self.winner not in self.candidates:
+            self.winner = None
+            self.btnPlayWinner.setEnabled(False)
         keep = set(self.candidates)
         self._bg_covers = {k: v for k, v in self._bg_covers.items() if k in keep}
         self._bg_order = [e for e in self._bg_order if e in keep]
@@ -852,6 +1029,7 @@ class WheelPanelWidget(QFrame):
 
     def _on_spin_finished(self, winner: str):
         self.winner = winner
+        self._activate_winner_bounce(winner)
         if winner and (not self._history or self._history[-1] != winner):
             self._history.append(winner)
             if len(self._history) > 10:

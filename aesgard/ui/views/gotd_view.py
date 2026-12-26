@@ -180,7 +180,6 @@ class GotdView(QWidget):
             logger.info(f"Launching Game of the Day: {target}")
             if hasattr(self.dashboard, 'startGameplaySession'):
                 self.dashboard.startGameplaySession(target)
-            self.dashboard.showMinimized()
             executeGame(target, getattr(self.dashboard, 'steamOwnedGames', []))
         else:
             logger.info(f"Installing Game of the Day: {target}")

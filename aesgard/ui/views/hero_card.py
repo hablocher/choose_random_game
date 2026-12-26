@@ -341,7 +341,6 @@ class HeroCardWidget(QFrame):
             "🕹️ Vibe: Retrô",
             "🧠 Vibe: Estratégia"
         ])
-        self.comboRerollFilter.currentIndexChanged.connect(self.onRerollHero)
         rerollRow.addWidget(self.comboRerollFilter, 1)
         fc.addLayout(rerollRow)
 
@@ -725,7 +724,6 @@ class HeroCardWidget(QFrame):
             logger.info(f"Launching game from Hero Card: {target}")
             if hasattr(self.dashboard, 'startGameplaySession'):
                 self.dashboard.startGameplaySession(target)
-            self.dashboard.showMinimized()
             executeGame(target, getattr(self.dashboard, 'steamOwnedGames', []))
         else:
             logger.info(f"Installing uninstalled game: {target}")
@@ -762,6 +760,10 @@ class HeroCardWidget(QFrame):
         if "Apenas Instalados" in filter_mode:
             inst_names = getInstalledGamesSet()
             filtered_content = [g for g in content if g in inst_names] or list(inst_names)
+        elif getattr(self, '_pendingBacklogFilter', False):
+            played_names = getPlayedGamesSet()
+            zeros = [g for g in content if g not in played_names]
+            filtered_content = zeros or content
         elif "Apenas Não Instalados" in filter_mode:
             uninst_names = getUninstalledGamesSet()
             filtered_content = [g for g in content if g in uninst_names] or list(uninst_names)

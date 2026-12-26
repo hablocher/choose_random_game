@@ -480,7 +480,6 @@ class DatabaseBrowserWidget(QFrame):
                     logger.info(f"Launching game from Database Table: {target}")
                     if hasattr(self.dashboard, 'startGameplaySession'):
                         self.dashboard.startGameplaySession(target)
-                    self.dashboard.showMinimized()
                     executeGame(target, getattr(self.dashboard, 'steamOwnedGames', []))
                 else:
                     logger.info(f"Installing uninstalled game from Database Table: {target}")
