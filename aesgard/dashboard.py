@@ -6,6 +6,7 @@ Refactored modular orchestrator window coordinating UI views, audio, and streami
 import os
 import sys
 import random
+import threading
 import logging
 import webbrowser
 from PyQt6.QtWidgets import (
@@ -13,8 +14,8 @@ from PyQt6.QtWidgets import (
     QLabel, QPushButton, QSplitter, QMessageBox, QStackedWidget,
     QButtonGroup, QCheckBox, QFrame, QFileDialog, QMenu
 )
-from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QFont, QPixmap
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QFont, QPixmap, QShortcut, QKeySequence
 
 from aesgard.ui.styles import STYLESHEET
 from aesgard.ui.theme import ThemedCentralWidget, extractChannelHandle, BACKGROUND_PRESETS
@@ -22,8 +23,8 @@ from aesgard.ui.views import (
     HeroCardWidget, DatabaseBrowserWidget, GotdView, GotyView,
     ChatChoiceView, LiveHistoryView, SessionBarWidget
 )
-from aesgard.database import getDatabaseStats, getPlayedGamesSet
-from aesgard.gameutil import chooseGame
+from aesgard.database import getDatabaseStats, getPlayedGamesSet, setGameInstalled
+from aesgard.gameutil import chooseGame, checkSingleGameInstalled
 from aesgard.streamer import LiveHistoryManager, StreamerOverlayWindow
 from aesgard.web_overlay import start_overlay_server, update_overlay_channel
 from aesgard.sound import get_sound_manager
@@ -48,6 +49,8 @@ class GamingDashboard(QMainWindow):
     - LiveHistoryView (Broadcast logs and notes)
     - SessionBarWidget (Active gameplay stopwatch)
     """
+
+    installCheckResult = pyqtSignal(str, bool, bool)  # (game_name, is_installed, is_manual)
 
     def __init__(self, content, initialChoice, steamOwnedGames, config):
         super().__init__()
@@ -106,6 +109,45 @@ class GamingDashboard(QMainWindow):
         self.session_bar = SessionBarWidget(self)
         self.mainLayout.addWidget(self.session_bar)
 
+        # 2.6 Post-Install Completion Monitor Bar (hidden until an install starts)
+        self._installingGame = None
+        self._installPollInFlight = False
+        self._installMonitorTimer = QTimer(self)
+        self._installMonitorTimer.setInterval(15000)
+        self._installMonitorTimer.timeout.connect(lambda: self._checkInstallStatus(manual=False))
+        self.installCheckResult.connect(self._onInstallCheckResult)
+
+        self.installMonitorBar = QFrame()
+        self.installMonitorBar.setStyleSheet("""
+            QFrame {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0c1f35, stop:1 #112a46);
+                border: 1px solid #38bdf8;
+                border-radius: 10px;
+                padding: 4px 10px;
+            }
+        """)
+        im_layout = QHBoxLayout(self.installMonitorBar)
+        im_layout.setContentsMargins(8, 4, 8, 4)
+        im_layout.setSpacing(10)
+        self.lblInstallMonitor = QLabel("📥 Monitorando instalação...")
+        self.lblInstallMonitor.setStyleSheet("color: #7dd3fc; font-weight: bold; font-size: 12px;")
+        im_layout.addWidget(self.lblInstallMonitor, 1)
+
+        btnCheckInstallNow = QPushButton("🔄 Verificar agora")
+        btnCheckInstallNow.setObjectName("BtnSecondary")
+        btnCheckInstallNow.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnCheckInstallNow.clicked.connect(lambda: self._checkInstallStatus(manual=True))
+        im_layout.addWidget(btnCheckInstallNow)
+
+        btnStopInstallMonitor = QPushButton("✕ Parar")
+        btnStopInstallMonitor.setObjectName("BtnSecondary")
+        btnStopInstallMonitor.setCursor(Qt.CursorShape.PointingHandCursor)
+        btnStopInstallMonitor.clicked.connect(self.stopInstallMonitor)
+        im_layout.addWidget(btnStopInstallMonitor)
+
+        self.installMonitorBar.hide()
+        self.mainLayout.addWidget(self.installMonitorBar)
+
         # 3. Stacked Container for Views
         self.stack = QStackedWidget()
         self.mainLayout.addWidget(self.stack, 1)
@@ -141,7 +183,88 @@ class GamingDashboard(QMainWindow):
         self.gotd_view.onRerollGotd(initial=True)
         self.goty_view.onRerollGoty(initial=True)
 
+        # Keyboard Shortcuts
+        self._scSearch = QShortcut(QKeySequence("Ctrl+F"), self)
+        self._scSearch.activated.connect(self._focusLibrarySearch)
+        self._scSpin = QShortcut(QKeySequence("Space"), self)
+        self._scSpin.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._scSpin.activated.connect(self._onSpaceSpin)
+
         self.centerOnScreen()
+
+    def _focusLibrarySearch(self):
+        self.switchView(5)
+        if hasattr(self, 'database_browser') and hasattr(self.database_browser, 'searchBox'):
+            self.database_browser.searchBox.setFocus()
+            self.database_browser.searchBox.selectAll()
+
+    def _onSpaceSpin(self):
+        fw = QApplication.focusWidget()
+        from PyQt6.QtWidgets import QLineEdit, QTextEdit
+        if isinstance(fw, (QLineEdit, QTextEdit)):
+            return
+        if self.stack.currentIndex() == 0 and hasattr(self, 'wheel_panel'):
+            self.wheel_panel.start_spin()
+
+    def startInstallMonitor(self, gameEntry: str):
+        """Starts monitoring whether an uninstalled game has finished installing."""
+        if not gameEntry:
+            return
+        self._installingGame = gameEntry
+        self.lblInstallMonitor.setText(
+            f"📥 Monitorando instalação: {formatDisplayName(gameEntry)} (verificando a cada 15s)"
+        )
+        self.installMonitorBar.show()
+        self._installMonitorTimer.start()
+        self._checkInstallStatus(manual=False)
+
+    def stopInstallMonitor(self):
+        self._installMonitorTimer.stop()
+        self._installingGame = None
+        self.installMonitorBar.hide()
+
+    def _checkInstallStatus(self, manual: bool = False):
+        target = self._installingGame
+        if not target or self._installPollInFlight:
+            return
+        self._installPollInFlight = True
+        if manual:
+            self.lblInstallMonitor.setText(f"🔄 Verificando instalação de {formatDisplayName(target)}...")
+
+        def _worker():
+            installed = False
+            try:
+                installed = checkSingleGameInstalled(target, self.config)
+            except Exception as exc:
+                logger.debug(f"Install check error: {exc}")
+            self.installCheckResult.emit(target, installed, manual)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _onInstallCheckResult(self, target: str, is_installed: bool, is_manual: bool):
+        self._installPollInFlight = False
+        if target != self._installingGame:
+            return
+        display_name = formatDisplayName(target)
+        if is_installed:
+            self._installMonitorTimer.stop()
+            self._installingGame = None
+            self.installMonitorBar.hide()
+            setGameInstalled(target, 1)
+            get_sound_manager().play("victory")
+            self.refreshStats()
+            self.refreshTable()
+            if getattr(self, 'currentChoice', None) == target:
+                self.updateHeroDisplay(target)
+            QMessageBox.information(
+                self,
+                "Instalação Concluída!",
+                f"🎉 <b>{display_name}</b> terminou de instalar e já está pronto para jogar!"
+            )
+        elif is_manual:
+            self.lblInstallMonitor.setText(
+                f"⏳ {display_name} ainda não terminou de instalar. Continuando monitoramento..."
+            )
 
     def centerOnScreen(self):
         screen = QApplication.primaryScreen().geometry()
@@ -533,24 +656,30 @@ class GamingDashboard(QMainWindow):
 
     def refreshStats(self):
         stats = getDatabaseStats()
-        total = stats.get("total", len(self.content))
-        installed = stats.get("installed", 0)
-        played = stats.get("played", 0)
-        finished = stats.get("finished", 0)
-
-        pct = round((finished / total) * 100, 1) if total > 0 else 0
+        total = stats.get("total_games", len(self.content))
+        installed = stats.get("installed_count", 0)
+        played = stats.get("total_played", 0)
+        finished = stats.get("finished_count", 0)
+        pct = stats.get("completion_rate", 0.0)
+        deleted = stats.get("deleted_count", 0)
 
         for target_w, val in [
-            (self.kpiTotal, str(total)),
-            (self.kpiInstalled, str(installed)),
-            (self.kpiPlayed, str(played)),
-            (self.kpiFinished, str(finished)),
+            (self.kpiTotal, f"{total:,}"),
+            (self.kpiInstalled, f"{installed:,}"),
+            (self.kpiPlayed, f"{played:,}"),
+            (self.kpiFinished, f"{finished:,}"),
             (self.kpiBacklog, f"{pct}%")
         ]:
             if target_w:
                 lbl = target_w.findChild(QLabel, "KpiValue")
                 if lbl:
                     lbl.setText(val)
+        if self.kpiTotal:
+            self.kpiTotal.setToolTip(
+                f"Total de jogos ativos: {total:,}\n"
+                f"Removidos logicamente: {deleted:,}\n"
+                f"Backlog acionável (instalados & 0x): {stats.get('actionable_backlog', 0):,}"
+            )
 
     def refreshTable(self):
         if hasattr(self, 'database_browser'):

@@ -80,7 +80,7 @@ class GameIntelDialog(QDialog):
 
         # Header: Cover + Title + Platform
         headerFrame = QFrame()
-        headerFrame.setStyleSheet("background-color: #12151d; border: 1px solid #242b3b; border-radius: 12px; padding: 12px;")
+        headerFrame.setStyleSheet("background-color: #0b131f; border: 1px solid #1c324b; border-radius: 12px; padding: 12px;")
         headerLayout = QHBoxLayout(headerFrame)
         headerLayout.setSpacing(16)
 
@@ -88,7 +88,7 @@ class GameIntelDialog(QDialog):
         imgLabel = QLabel()
         imgLabel.setFixedSize(100, 115)
         imgLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        imgLabel.setStyleSheet("background-color: #0d0f14; border-radius: 8px;")
+        imgLabel.setStyleSheet("background-color: #080d14; border: 1px solid #1f354e; border-radius: 8px;")
         if self.coverPixmap:
             imgLabel.setPixmap(self.coverPixmap.scaled(100, 115, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation))
         headerLayout.addWidget(imgLabel)
@@ -133,7 +133,7 @@ class GameIntelDialog(QDialog):
         
         synText = QTextEdit()
         synText.setReadOnly(True)
-        synText.setStyleSheet("background-color: #0d0f14; border: 1px solid #242b3b; color: #cbd5e1; font-size: 13px; line-height: 1.5; padding: 10px;")
+        synText.setStyleSheet("background-color: #080d14; border: 1px solid #1c324b; border-radius: 8px; color: #cbd5e1; font-size: 13px; line-height: 1.5; padding: 10px;")
         synText.setPlainText(self.intel['summary'])
         synLayout.addWidget(synText)
         self.tabs.addTab(synopsisWidget, "📖 Sinopse & Enredo")
@@ -269,7 +269,7 @@ class GameIntelDialog(QDialog):
             mLayout.addWidget(mHint)
 
             mList = QListWidget()
-            mList.setStyleSheet("background-color: #0d0f14; border: 1px solid #242b3b; color: #ffffff; padding: 6px;")
+            mList.setStyleSheet("background-color: #080d14; border: 1px solid #1c324b; border-radius: 8px; color: #e2ecf5; padding: 6px;")
             for m in manuals:
                 item = QListWidgetItem(f"📄 {m['name']} ({m['ext'].upper()})")
                 item.setData(Qt.ItemDataRole.UserRole, m['path'])

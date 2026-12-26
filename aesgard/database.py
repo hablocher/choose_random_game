@@ -25,6 +25,36 @@ FIELD_FAVORITE = 5
 
 _INTEGRITY_CHECKED = False
 
+
+def _detect_source(game_name: str) -> str:
+    """Classifies a raw gameName entry into its source key."""
+    s = (game_name or "").lower()
+    if s.startswith("playnite:"):
+        return "playnite"
+    if s.startswith("exodos:"):
+        return "exodos"
+    if s.startswith("link::"):
+        return "link"
+    return "local"
+
+
+def _clean_display_name_db(game_name: str) -> str:
+    """Lightweight display-name derivation safe for SQLite layer (no GUI imports)."""
+    if not game_name:
+        return ""
+    s = str(game_name)
+    if s.startswith("playnite:") or s.startswith("steam:"):
+        parts = s.split(":")
+        if len(parts) >= 2:
+            return parts[1].strip()
+    if s.startswith("link::"):
+        base = os.path.basename(s[6:])
+        return os.path.splitext(base)[0].strip()
+    if s.startswith("exodos:"):
+        return os.path.basename(s[7:].rstrip("/\\")).strip()
+    return os.path.basename(s.rstrip("/\\")).strip() or s
+
+
 def _resolve_sqlite_db_path(db_name: str) -> str:
     """Ensures SQLite database path is always absolute, immune to os.chdir."""
     target = db_name if (db_name and db_name.endswith(".db")) else "Games.db"
@@ -94,7 +124,13 @@ def opencon():
                         lastTimePlayed DATETIME,
                         finished INTEGER DEFAULT 0,
                         favorite INTEGER DEFAULT 0,
-                        installed INTEGER DEFAULT 1
+                        installed INTEGER DEFAULT 1,
+                        source TEXT,
+                        display_name TEXT,
+                        is_deleted INTEGER DEFAULT 0,
+                        deleted_at DATETIME,
+                        deleted_reason TEXT,
+                        last_seen_at DATETIME
                     );
                 """)
                 _createIndexes(conn)
@@ -105,20 +141,59 @@ def opencon():
 
 def ensureDatabaseIntegrity(conn):
     """
-    Consolidates historical duplicates, verifies columns (like 'installed'),
-    and ensures a UNIQUE index on gameName.
+    Consolidates historical duplicates, migrates soft-delete & metadata columns,
+    removes redundant indexes, and ensures performance indexes exist.
     """
     if DBTYPE != "sqlite":
         return
     try:
         cursor = conn.cursor()
-        # 0. Check and migrate 'installed' column if absent
+        # 0. Check and migrate columns if absent
         cursor.execute(f"PRAGMA table_info({TABLE_NAME});")
         columns = [col[1] for col in cursor.fetchall()]
-        if "installed" not in columns:
-            logger.info(f"Migrating {TABLE_NAME}: adding 'installed' column...")
-            cursor.execute(f"ALTER TABLE {TABLE_NAME} ADD COLUMN installed INTEGER DEFAULT 1;")
+
+        migrations = [
+            ("installed", "INTEGER DEFAULT 1"),
+            ("source", "TEXT"),
+            ("display_name", "TEXT"),
+            ("is_deleted", "INTEGER DEFAULT 0"),
+            ("deleted_at", "DATETIME"),
+            ("deleted_reason", "TEXT"),
+            ("last_seen_at", "DATETIME"),
+        ]
+        migrated_any = False
+        for col_name, col_def in migrations:
+            if col_name not in columns:
+                logger.info(f"Migrating {TABLE_NAME}: adding '{col_name}' column...")
+                cursor.execute(f"ALTER TABLE {TABLE_NAME} ADD COLUMN {col_name} {col_def};")
+                migrated_any = True
+        if migrated_any:
             conn.commit()
+
+        # Backfill NULL is_deleted -> 0
+        cursor.execute(f"UPDATE {TABLE_NAME} SET is_deleted = 0 WHERE is_deleted IS NULL")
+
+        # Backfill source column quickly using SQL CASE
+        cursor.execute(f"""
+            UPDATE {TABLE_NAME}
+            SET source = CASE
+                WHEN LOWER(gameName) LIKE 'playnite:%' THEN 'playnite'
+                WHEN LOWER(gameName) LIKE 'exodos:%' THEN 'exodos'
+                WHEN LOWER(gameName) LIKE 'link::%' THEN 'link'
+                ELSE 'local'
+            END
+            WHERE source IS NULL OR source = ''
+        """)
+
+        # Backfill display_name only for rows missing it
+        cursor.execute(f"SELECT id, gameName FROM {TABLE_NAME} WHERE display_name IS NULL OR display_name = ''")
+        missing_names = cursor.fetchall()
+        if missing_names:
+            cursor.executemany(
+                f"UPDATE {TABLE_NAME} SET display_name = ? WHERE id = ?",
+                [(_clean_display_name_db(gn), rid) for rid, gn in missing_names]
+            )
+        conn.commit()
 
         # 1. Check if duplicate records exist
         cursor.execute(f"""
@@ -134,27 +209,27 @@ def ensureDatabaseIntegrity(conn):
 
         if has_dups:
             logger.info(f"Consolidating duplicate records in {TABLE_NAME}...")
-            # Update winner records with max stats
             cursor.execute(f"""
                 UPDATE {TABLE_NAME}
                 SET timesPlayed = sub.max_played,
                     lastTimePlayed = sub.max_last,
                     favorite = sub.max_fav,
                     finished = sub.max_fin,
-                    installed = sub.max_inst
+                    installed = sub.max_inst,
+                    is_deleted = sub.min_del
                 FROM (
                     SELECT LOWER(gameName) as l_name,
                            MAX(timesPlayed) as max_played,
                            MAX(lastTimePlayed) as max_last,
                            MAX(favorite) as max_fav,
                            MAX(finished) as max_fin,
-                           MAX(installed) as max_inst
+                           MAX(installed) as max_inst,
+                           MIN(COALESCE(is_deleted, 0)) as min_del
                     FROM {TABLE_NAME}
                     GROUP BY LOWER(gameName)
                 ) sub
                 WHERE LOWER({TABLE_NAME}.gameName) = sub.l_name
             """)
-            # Delete duplicate rows, keeping only one primary row per gameName
             cursor.execute(f"""
                 DELETE FROM {TABLE_NAME}
                 WHERE id NOT IN (
@@ -166,25 +241,29 @@ def ensureDatabaseIntegrity(conn):
             conn.commit()
             logger.info("Successfully consolidated historical duplicates.")
 
-        # 2. Ensure all performance indexes exist
+        # 2. Drop redundant duplicate unique index if present
+        cursor.execute("DROP INDEX IF EXISTS idx_games_gamename;")
+        conn.commit()
+
+        # 3. Ensure all performance indexes exist
         _createIndexes(conn)
         cursor.close()
     except Exception as e:
         logger.warning(f"Database integrity check warning: {e}")
 
 def _createIndexes(conn):
-    """Creates performance indexes for gameName, installed status, and list ordering."""
+    """Creates performance indexes for gameName, source, soft-delete, installed status, and ordering."""
     if DBTYPE != "sqlite":
         return
     try:
         cursor = conn.cursor()
-        cursor.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS idx_games_gamename ON {TABLE_NAME}(gameName);")
         cursor.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS idx_unique_gameName ON {TABLE_NAME}(LOWER(gameName));")
         cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_games_installed ON {TABLE_NAME}(installed);")
+        cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_games_source ON {TABLE_NAME}(source);")
+        cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_games_deleted ON {TABLE_NAME}(is_deleted);")
         cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_games_favorite ON {TABLE_NAME}(favorite);")
         cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_games_timesPlayed ON {TABLE_NAME}(timesPlayed);")
-        cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_games_order ON {TABLE_NAME}(favorite DESC, timesPlayed ASC, gameName ASC);")
-        cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_games_inst_order ON {TABLE_NAME}(installed, favorite DESC, timesPlayed ASC, gameName ASC);")
+        cursor.execute(f"CREATE INDEX IF NOT EXISTS idx_games_deleted_inst_order ON {TABLE_NAME}(is_deleted, installed, favorite DESC, timesPlayed ASC, gameName ASC);")
         conn.commit()
         cursor.close()
     except Exception as e:
@@ -338,10 +417,25 @@ def importContentToDatabase(content, defaultInstalled=1):
                 normalized.append((str(item), 1 if defaultInstalled else 0))
 
         if DBTYPE == "sqlite":
-            sql_insert = f"INSERT OR IGNORE INTO {TABLE_NAME} (gameName, timesPlayed, finished, lastTimePlayed, favorite, installed) VALUES (?, 0, 0, NULL, 0, ?)"
-            cursor.executemany(sql_insert, normalized)
-            sql_update = f"UPDATE {TABLE_NAME} SET installed = ? WHERE gameName = ?"
-            cursor.executemany(sql_update, [(inst, name) for name, inst in normalized])
+            rows_to_insert = [
+                (name, inst, _detect_source(name), _clean_display_name_db(name))
+                for name, inst in normalized
+            ]
+            sql_insert = (
+                f"INSERT OR IGNORE INTO {TABLE_NAME} "
+                f"(gameName, timesPlayed, finished, lastTimePlayed, favorite, installed, source, display_name, is_deleted, last_seen_at) "
+                f"VALUES (?, 0, 0, NULL, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)"
+            )
+            cursor.executemany(sql_insert, rows_to_insert)
+            sql_update = (
+                f"UPDATE {TABLE_NAME} "
+                f"SET installed = ?, source = ?, display_name = ?, last_seen_at = CURRENT_TIMESTAMP "
+                f"WHERE gameName = ? AND COALESCE(is_deleted, 0) = 0"
+            )
+            cursor.executemany(
+                sql_update,
+                [(inst, src, dname, name) for name, inst, src, dname in rows_to_insert]
+            )
         else:
             for name, inst in normalized:
                 check_sql = f"SELECT id FROM {TABLE_NAME} WHERE gameName = {ph}"
@@ -367,9 +461,8 @@ def importContentToDatabase(content, defaultInstalled=1):
 
 def getDatabaseStats():
     """
-    Returns aggregated statistics from database in a single query:
-    total_games, total_played, finished_count, favorite_count, unplayed_count,
-    installed_count, uninstalled_count, completion_rate
+    Returns aggregated statistics from database for active (is_deleted = 0) games
+    plus deleted_count and actionable_backlog.
     """
     stats = {
         "total_games": 0,
@@ -379,6 +472,8 @@ def getDatabaseStats():
         "unplayed_count": 0,
         "installed_count": 0,
         "uninstalled_count": 0,
+        "deleted_count": 0,
+        "actionable_backlog": 0,
         "completion_rate": 0.0
     }
     conn = None
@@ -386,16 +481,17 @@ def getDatabaseStats():
         conn = opencon()
         cursor = conn.cursor()
         
-        # Single consolidated query instead of 6 separate full-table queries
         cursor.execute(f"""
             SELECT 
-                COUNT(*), 
-                COALESCE(SUM(timesPlayed), 0),
-                COALESCE(SUM(CASE WHEN finished = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN favorite = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN timesPlayed = 0 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN installed = 1 THEN 1 ELSE 0 END), 0),
-                COALESCE(SUM(CASE WHEN installed = 0 THEN 1 ELSE 0 END), 0)
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 THEN COALESCE(timesPlayed, 0) ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND finished = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND favorite = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND COALESCE(timesPlayed, 0) = 0 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND installed = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND installed = 0 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 1 THEN 1 ELSE 0 END), 0),
+                COALESCE(SUM(CASE WHEN COALESCE(is_deleted, 0) = 0 AND installed = 1 AND COALESCE(timesPlayed, 0) = 0 THEN 1 ELSE 0 END), 0)
             FROM {TABLE_NAME}
         """)
         row = cursor.fetchone()
@@ -407,6 +503,8 @@ def getDatabaseStats():
             stats["unplayed_count"] = row[4] or 0
             stats["installed_count"] = row[5] or 0
             stats["uninstalled_count"] = row[6] or 0
+            stats["deleted_count"] = row[7] or 0
+            stats["actionable_backlog"] = row[8] or 0
 
         if stats["total_games"] > 0:
             stats["completion_rate"] = round((stats["finished_count"] / stats["total_games"]) * 100, 1)
@@ -420,12 +518,12 @@ def getDatabaseStats():
     return stats
 
 def getInstalledGamesSet():
-    """Returns a set of all gameNames where installed = 1 in a single fast query."""
+    """Returns a set of all active gameNames where installed = 1."""
     conn = None
     try:
         conn = opencon()
         cursor = conn.cursor()
-        cursor.execute(f"SELECT gameName FROM {TABLE_NAME} WHERE installed = 1")
+        cursor.execute(f"SELECT gameName FROM {TABLE_NAME} WHERE installed = 1 AND COALESCE(is_deleted, 0) = 0")
         return {r[0] for r in cursor.fetchall()}
     except Exception as e:
         logger.error(f"Error fetching installed games set: {e}")
@@ -435,12 +533,12 @@ def getInstalledGamesSet():
             conn.close()
 
 def getUninstalledGamesSet():
-    """Returns a set of all gameNames where installed = 0 in a single fast query."""
+    """Returns a set of all active gameNames where installed = 0."""
     conn = None
     try:
         conn = opencon()
         cursor = conn.cursor()
-        cursor.execute(f"SELECT gameName FROM {TABLE_NAME} WHERE installed = 0")
+        cursor.execute(f"SELECT gameName FROM {TABLE_NAME} WHERE installed = 0 AND COALESCE(is_deleted, 0) = 0")
         return {r[0] for r in cursor.fetchall()}
     except Exception as e:
         logger.error(f"Error fetching uninstalled games set: {e}")
@@ -450,12 +548,12 @@ def getUninstalledGamesSet():
             conn.close()
 
 def getFavoriteGamesSet():
-    """Returns a set of all gameNames where favorite = 1 in a single fast query."""
+    """Returns a set of all active gameNames where favorite = 1."""
     conn = None
     try:
         conn = opencon()
         cursor = conn.cursor()
-        cursor.execute(f"SELECT gameName FROM {TABLE_NAME} WHERE favorite = 1")
+        cursor.execute(f"SELECT gameName FROM {TABLE_NAME} WHERE favorite = 1 AND COALESCE(is_deleted, 0) = 0")
         return {r[0] for r in cursor.fetchall()}
     except Exception as e:
         logger.error(f"Error fetching favorite games set: {e}")
@@ -465,12 +563,12 @@ def getFavoriteGamesSet():
             conn.close()
 
 def getPlayedGamesSet():
-    """Returns a set of all gameNames where timesPlayed > 0 in a single fast query."""
+    """Returns a set of all active gameNames where timesPlayed > 0."""
     conn = None
     try:
         conn = opencon()
         cursor = conn.cursor()
-        cursor.execute(f"SELECT gameName FROM {TABLE_NAME} WHERE timesPlayed > 0")
+        cursor.execute(f"SELECT gameName FROM {TABLE_NAME} WHERE timesPlayed > 0 AND COALESCE(is_deleted, 0) = 0")
         return {r[0] for r in cursor.fetchall()}
     except Exception as e:
         logger.error(f"Error fetching played games set: {e}")
@@ -506,46 +604,98 @@ def findGamesInfoBatch(gameNames):
             conn.close()
     return results
 
-def getGamesList(searchQuery="", statusFilter="all", limit=1000, offset=0, filterText=None):
-    """
-    Retrieves filtered games from database.
-    statusFilter: 'all', 'installed', 'uninstalled', 'unplayed', 'played', 'finished', 'favorite'
-    """
-    if filterText is not None:
-        searchQuery = filterText
+def _build_games_where(searchQuery="", statusFilter="all", sourceFilter="all"):
+    """Builds parameterized WHERE clause for active or logically deleted games."""
     ph = _get_placeholder()
     conditions = []
     params = []
 
-    if searchQuery and searchQuery.strip():
-        conditions.append(f"gameName LIKE {ph}")
-        params.append(f"%{searchQuery.strip()}%")
-
-    # Normalize statusFilter to handle both internal keys and UI strings (English/Portuguese)
     sf = (statusFilter or "all").strip().lower()
-    if sf in ("installed", "instalados", "instalado", "apenas instalados"):
-        conditions.append("installed = 1")
-    elif sf in ("uninstalled", "não instalados", "nao instalados", "desinstalados", "não instalado"):
-        conditions.append("installed = 0")
-    elif sf in ("unplayed", "não jogados", "nao jogados", "nao_jogados"):
-        conditions.append("timesPlayed = 0")
-    elif sf in ("played", "jogados"):
-        conditions.append("timesPlayed > 0")
-    elif sf in ("finished", "zerados", "zerado"):
-        conditions.append("finished = 1")
-    elif sf in ("favorite", "favorites", "favoritos", "favorito", "⭐ favoritos"):
-        conditions.append("favorite = 1")
+    is_deleted_view = sf in ("deleted", "removidos", "🗑️ removidos", "lixeira")
 
-    where_clause = ""
-    if conditions:
-        where_clause = " WHERE " + " AND ".join(conditions)
+    if is_deleted_view:
+        conditions.append("COALESCE(is_deleted, 0) = 1")
+    else:
+        conditions.append("COALESCE(is_deleted, 0) = 0")
+        if sf in ("installed", "instalados", "instalado", "apenas instalados"):
+            conditions.append("installed = 1")
+        elif sf in ("uninstalled", "não instalados", "nao instalados", "desinstalados", "não instalado"):
+            conditions.append("installed = 0")
+        elif sf in ("unplayed", "não jogados", "nao jogados", "nao_jogados"):
+            conditions.append("COALESCE(timesPlayed, 0) = 0")
+        elif sf in ("backlog", "backlog acionável", "backlog acionavel"):
+            conditions.append("installed = 1 AND COALESCE(timesPlayed, 0) = 0")
+        elif sf in ("played", "jogados"):
+            conditions.append("COALESCE(timesPlayed, 0) > 0")
+        elif sf in ("finished", "zerados", "zerado"):
+            conditions.append("finished = 1")
+        elif sf in ("favorite", "favorites", "favoritos", "favorito", "⭐ favoritos"):
+            conditions.append("favorite = 1")
 
+    src = (sourceFilter or "all").strip().lower()
+    if src in ("playnite",):
+        conditions.append(f"source = {ph}")
+        params.append("playnite")
+    elif src in ("exodos", "exodos retrô", "exodos retro"):
+        conditions.append(f"source = {ph}")
+        params.append("exodos")
+    elif src in ("link", "atalhos", "atalho", "desktop"):
+        conditions.append(f"source = {ph}")
+        params.append("link")
+    elif src in ("local", "pastas locais", "pasta local"):
+        conditions.append(f"source = {ph}")
+        params.append("local")
+
+    if searchQuery and searchQuery.strip():
+        conditions.append(f"(gameName LIKE {ph} OR COALESCE(display_name, '') LIKE {ph})")
+        term = f"%{searchQuery.strip()}%"
+        params.extend([term, term])
+
+    return (" WHERE " + " AND ".join(conditions)) if conditions else "", params, is_deleted_view
+
+
+def countGamesList(searchQuery="", statusFilter="all", sourceFilter="all", filterText=None) -> int:
+    """Returns total count of games matching filters."""
+    if filterText is not None:
+        searchQuery = filterText
+    where_clause, params, _ = _build_games_where(searchQuery, statusFilter, sourceFilter)
+    sql = f"SELECT COUNT(*) FROM {TABLE_NAME}{where_clause}"
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(sql, tuple(params))
+        row = cursor.fetchone()
+        cursor.close()
+        return int(row[0]) if row else 0
+    except Exception as e:
+        logger.error(f"Error counting games list: {e}")
+        return 0
+    finally:
+        if conn:
+            conn.close()
+
+
+def getGamesList(searchQuery="", statusFilter="all", limit=1000, offset=0, filterText=None, sourceFilter="all"):
+    """
+    Retrieves filtered games from database.
+    Returns tuples: (id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed, source, deleted_at, deleted_reason)
+    """
+    if filterText is not None:
+        searchQuery = filterText
+    where_clause, params, is_deleted_view = _build_games_where(searchQuery, statusFilter, sourceFilter)
+    order_clause = (
+        "ORDER BY deleted_at DESC, timesPlayed DESC, gameName ASC"
+        if is_deleted_view
+        else "ORDER BY favorite DESC, timesPlayed ASC, gameName ASC"
+    )
     sql = f"""
-        SELECT id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed
+        SELECT id, gameName, timesPlayed, lastTimePlayed, finished, favorite, installed,
+               COALESCE(source, 'local'), deleted_at, deleted_reason
         FROM {TABLE_NAME}
         {where_clause}
-        ORDER BY favorite DESC, timesPlayed ASC, gameName ASC
-        LIMIT {limit} OFFSET {offset}
+        {order_clause}
+        LIMIT {int(limit)} OFFSET {int(offset)}
     """
 
     conn = None
@@ -562,6 +712,387 @@ def getGamesList(searchQuery="", statusFilter="all", limit=1000, offset=0, filte
         if conn:
             conn.close()
     return results
+
+
+def setGameInstalled(choosedGame, installed=1) -> bool:
+    """Updates the installed flag for a game (used after install finishes)."""
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
+    if not choosedGame:
+        return False
+    ph = _get_placeholder()
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(
+            f"UPDATE {TABLE_NAME} SET installed = {ph}, last_seen_at = CURRENT_TIMESTAMP WHERE gameName = {ph}",
+            (1 if installed else 0, choosedGame)
+        )
+        ok = cursor.rowcount > 0
+        if hasattr(conn, 'commit'):
+            conn.commit()
+        cursor.close()
+        return ok
+    except Exception as e:
+        logger.error(f"Error updating installed status for '{choosedGame}': {e}")
+        return False
+    finally:
+        if conn:
+            conn.close()
+
+
+def softDeleteGames(gameNames, reason="manual") -> int:
+    """Logically removes games (preserves timesPlayed, lastTimePlayed, favorite, finished)."""
+    clean = [g[0] if isinstance(g, (tuple, list)) else g for g in (gameNames or []) if g]
+    if not clean:
+        return 0
+    ph = _get_placeholder()
+    conn = None
+    affected = 0
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        batch_size = 500
+        for i in range(0, len(clean), batch_size):
+            batch = clean[i:i + batch_size]
+            placeholders = ",".join([ph] * len(batch))
+            cursor.execute(
+                f"UPDATE {TABLE_NAME} SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, deleted_reason = {ph} "
+                f"WHERE gameName IN ({placeholders}) AND COALESCE(is_deleted, 0) = 0",
+                tuple([reason] + batch)
+            )
+            affected += cursor.rowcount or 0
+        if hasattr(conn, 'commit'):
+            conn.commit()
+        cursor.close()
+        logger.info(f"Soft-deleted {affected} games (reason={reason}).")
+        return affected
+    except Exception as e:
+        if conn and hasattr(conn, 'rollback'):
+            conn.rollback()
+        logger.error(f"Error soft-deleting games: {e}")
+        return 0
+    finally:
+        if conn:
+            conn.close()
+
+
+def softDeleteGame(gameName, reason="manual") -> bool:
+    return softDeleteGames([gameName], reason=reason) > 0
+
+
+def restoreGames(gameNames) -> int:
+    """Restores logically deleted games back to active status."""
+    clean = [g[0] if isinstance(g, (tuple, list)) else g for g in (gameNames or []) if g]
+    if not clean:
+        return 0
+    ph = _get_placeholder()
+    conn = None
+    affected = 0
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        batch_size = 500
+        for i in range(0, len(clean), batch_size):
+            batch = clean[i:i + batch_size]
+            placeholders = ",".join([ph] * len(batch))
+            cursor.execute(
+                f"UPDATE {TABLE_NAME} SET is_deleted = 0, deleted_at = NULL, deleted_reason = NULL "
+                f"WHERE gameName IN ({placeholders})",
+                tuple(batch)
+            )
+            affected += cursor.rowcount or 0
+        if hasattr(conn, 'commit'):
+            conn.commit()
+        cursor.close()
+        logger.info(f"Restored {affected} logically deleted games.")
+        return affected
+    except Exception as e:
+        if conn and hasattr(conn, 'rollback'):
+            conn.rollback()
+        logger.error(f"Error restoring games: {e}")
+        return 0
+    finally:
+        if conn:
+            conn.close()
+
+
+def restoreGame(gameName) -> bool:
+    return restoreGames([gameName]) > 0
+
+
+def hardDeleteGames(gameNames) -> int:
+    """Physically deletes games from GamesChoosed permanently."""
+    clean = [g[0] if isinstance(g, (tuple, list)) else g for g in (gameNames or []) if g]
+    if not clean:
+        return 0
+    ph = _get_placeholder()
+    conn = None
+    affected = 0
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        batch_size = 500
+        for i in range(0, len(clean), batch_size):
+            batch = clean[i:i + batch_size]
+            placeholders = ",".join([ph] * len(batch))
+            cursor.execute(
+                f"DELETE FROM {TABLE_NAME} WHERE gameName IN ({placeholders})",
+                tuple(batch)
+            )
+            affected += cursor.rowcount or 0
+        if hasattr(conn, 'commit'):
+            conn.commit()
+        cursor.close()
+        logger.info(f"Physically deleted {affected} games.")
+        return affected
+    except Exception as e:
+        if conn and hasattr(conn, 'rollback'):
+            conn.rollback()
+        logger.error(f"Error physically deleting games: {e}")
+        return 0
+    finally:
+        if conn:
+            conn.close()
+
+
+def hardDeleteGame(gameName) -> bool:
+    return hardDeleteGames([gameName]) > 0
+
+
+def cleanDeletedWithoutHistory() -> int:
+    """Physically removes logically deleted rows that have no play/favorite/finished history."""
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(
+            f"DELETE FROM {TABLE_NAME} "
+            f"WHERE COALESCE(is_deleted, 0) = 1 "
+            f"AND COALESCE(timesPlayed, 0) = 0 "
+            f"AND COALESCE(finished, 0) = 0 "
+            f"AND COALESCE(favorite, 0) = 0"
+        )
+        removed = cursor.rowcount or 0
+        if hasattr(conn, 'commit'):
+            conn.commit()
+        cursor.close()
+        logger.info(f"Physically cleaned {removed} logically deleted games with no history.")
+        return removed
+    except Exception as e:
+        if conn and hasattr(conn, 'rollback'):
+            conn.rollback()
+        logger.error(f"Error cleaning deleted games without history: {e}")
+        return 0
+    finally:
+        if conn:
+            conn.close()
+
+
+def backupDatabaseFile(backup_dir=None) -> str:
+    """Creates a safe online SQLite backup copy in saves_backup/. Returns backup path or ''."""
+    if DBTYPE != "sqlite":
+        return ""
+    import datetime
+    src_path = _resolve_sqlite_db_path(DATABASE)
+    if not os.path.isfile(src_path):
+        return ""
+    if not backup_dir:
+        project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        backup_dir = os.path.join(project_dir, "saves_backup")
+    os.makedirs(backup_dir, exist_ok=True)
+    ts = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    dst_path = os.path.join(backup_dir, f"Games_backup_{ts}.db")
+    src_conn = sl.connect(src_path)
+    dst_conn = sl.connect(dst_path)
+    try:
+        src_conn.backup(dst_conn)
+        return dst_path
+    finally:
+        dst_conn.close()
+        src_conn.close()
+
+
+def _normalize_scanned_items(scanned_items):
+    dedup = {}
+    for item in scanned_items or []:
+        if isinstance(item, (tuple, list)) and len(item) >= 2:
+            name, is_inst = str(item[0]), 1 if item[1] else 0
+        else:
+            name, is_inst = str(item), 1
+        if not name:
+            continue
+        key = name.lower()
+        if key not in dedup or (is_inst == 1 and dedup[key][1] == 0):
+            dedup[key] = (name, is_inst)
+    return dedup
+
+
+def previewRebuildFromSources(scanned_items) -> dict:
+    """Dry-run analysis comparing scanned sources against current GamesChoosed."""
+    dedup = _normalize_scanned_items(scanned_items)
+    summary = {
+        "scanned_total": len(dedup),
+        "new_count": 0,
+        "updated_count": 0,
+        "restored_count": 0,
+        "soft_delete_count": 0,
+        "preserved_history_count": 0,
+        "already_deleted_count": 0,
+    }
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(
+            f"SELECT gameName, COALESCE(timesPlayed, 0), COALESCE(finished, 0), COALESCE(favorite, 0), COALESCE(is_deleted, 0) "
+            f"FROM {TABLE_NAME}"
+        )
+        existing = {}
+        for gn, tp, fin, fav, is_del in cursor.fetchall():
+            existing[gn.lower()] = (tp, fin, fav, is_del)
+        cursor.close()
+
+        for key in dedup:
+            if key not in existing:
+                summary["new_count"] += 1
+            else:
+                _, _, _, is_del = existing[key]
+                if is_del:
+                    summary["restored_count"] += 1
+                else:
+                    summary["updated_count"] += 1
+
+        for key, (tp, fin, fav, is_del) in existing.items():
+            if key not in dedup:
+                if is_del:
+                    summary["already_deleted_count"] += 1
+                else:
+                    summary["soft_delete_count"] += 1
+                    if tp > 0 or fin > 0 or fav > 0:
+                        summary["preserved_history_count"] += 1
+    except Exception as e:
+        logger.error(f"Error previewing database rebuild: {e}")
+    finally:
+        if conn:
+            conn.close()
+    return summary
+
+
+def rebuildDatabaseFromSources(scanned_items, create_backup=True, vacuum=True) -> dict:
+    """
+    Safely rebuilds/reconciles GamesChoosed from all scanned sources:
+    1. Creates an automatic online SQLite backup (optional, default True).
+    2. Inserts new games, updates existing games, restores reappearing soft-deleted games.
+    3. Marks active games missing from all sources as is_deleted = 1 (deleted_reason='source_missing')
+       preserving ALL execution history, favorites, and finished flags.
+    4. Runs VACUUM + ANALYZE to compact and reorganize the database.
+    """
+    backup_path = ""
+    if create_backup and DBTYPE == "sqlite":
+        try:
+            backup_path = backupDatabaseFile()
+        except Exception as be:
+            logger.warning(f"Could not create pre-rebuild backup: {be}")
+
+    dedup = _normalize_scanned_items(scanned_items)
+    result = {
+        "backup_path": backup_path,
+        "scanned_total": len(dedup),
+        "new_count": 0,
+        "updated_count": 0,
+        "restored_count": 0,
+        "soft_delete_count": 0,
+        "preserved_history_count": 0,
+    }
+    conn = None
+    try:
+        conn = opencon()
+        cursor = conn.cursor()
+        cursor.execute(
+            f"SELECT id, gameName, COALESCE(timesPlayed, 0), COALESCE(finished, 0), COALESCE(favorite, 0), COALESCE(is_deleted, 0) "
+            f"FROM {TABLE_NAME}"
+        )
+        existing = {}
+        for rid, gn, tp, fin, fav, is_del in cursor.fetchall():
+            existing[gn.lower()] = (rid, gn, tp, fin, fav, is_del)
+
+        inserts = []
+        updates = []
+        for key, (name, is_inst) in dedup.items():
+            src = _detect_source(name)
+            dname = _clean_display_name_db(name)
+            if key not in existing:
+                inserts.append((name, is_inst, src, dname))
+                result["new_count"] += 1
+            else:
+                rid, _, _, _, _, is_del = existing[key]
+                updates.append((is_inst, src, dname, rid))
+                if is_del:
+                    result["restored_count"] += 1
+                else:
+                    result["updated_count"] += 1
+
+        soft_delete_ids = []
+        for key, (rid, _, tp, fin, fav, is_del) in existing.items():
+            if key not in dedup and not is_del:
+                soft_delete_ids.append(rid)
+                result["soft_delete_count"] += 1
+                if tp > 0 or fin > 0 or fav > 0:
+                    result["preserved_history_count"] += 1
+
+        if inserts:
+            cursor.executemany(
+                f"INSERT OR IGNORE INTO {TABLE_NAME} "
+                f"(gameName, timesPlayed, finished, lastTimePlayed, favorite, installed, source, display_name, is_deleted, last_seen_at) "
+                f"VALUES (?, 0, 0, NULL, 0, ?, ?, ?, 0, CURRENT_TIMESTAMP)",
+                inserts
+            )
+
+        if updates:
+            cursor.executemany(
+                f"UPDATE {TABLE_NAME} "
+                f"SET installed = ?, source = ?, display_name = ?, "
+                f"is_deleted = 0, deleted_at = NULL, deleted_reason = NULL, last_seen_at = CURRENT_TIMESTAMP "
+                f"WHERE id = ?",
+                updates
+            )
+
+        if soft_delete_ids:
+            ph = _get_placeholder()
+            batch_size = 500
+            for i in range(0, len(soft_delete_ids), batch_size):
+                batch = soft_delete_ids[i:i + batch_size]
+                placeholders = ",".join([ph] * len(batch))
+                cursor.execute(
+                    f"UPDATE {TABLE_NAME} "
+                    f"SET is_deleted = 1, deleted_at = CURRENT_TIMESTAMP, deleted_reason = 'source_missing' "
+                    f"WHERE id IN ({placeholders})",
+                    tuple(batch)
+                )
+
+        if hasattr(conn, 'commit'):
+            conn.commit()
+        cursor.close()
+
+        if vacuum and DBTYPE == "sqlite":
+            try:
+                conn.execute("ANALYZE;")
+                conn.execute("VACUUM;")
+            except Exception as ve:
+                logger.warning(f"VACUUM/ANALYZE warning: {ve}")
+
+        logger.info(f"Database rebuild completed: {result}")
+    except Exception as e:
+        if conn and hasattr(conn, 'rollback'):
+            conn.rollback()
+        logger.error(f"Error rebuilding database: {e}")
+        result["error"] = str(e)
+    finally:
+        if conn:
+            conn.close()
+    return result
 
 def cleanOrphanGames(con, config, check_installed_func=None, progress_callback=None):
     """

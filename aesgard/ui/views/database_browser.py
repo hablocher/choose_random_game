@@ -11,23 +11,29 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import QFont, QColor
 
-from aesgard.database import getGamesList, findGameInfo, setFavorite, setFinished
+from aesgard.database import (
+    getGamesList, countGamesList, findGameInfo, setFavorite, setFinished,
+    softDeleteGames, restoreGames, hardDeleteGames, cleanDeletedWithoutHistory
+)
 from aesgard.ui import formatDisplayName, detectPlatform, getPlatformColor
-from aesgard.gameutil import executeGame, installGame
+from aesgard.gameutil import executeGame, installGame, openGameFolder
 from aesgard.intel_dialog import GameIntelDialog
 
 logger = logging.getLogger(__name__)
 
 
 class DatabaseBrowserWidget(QFrame):
-    """Component for browsing, searching, and filtering library games."""
+    """Component for browsing, searching, filtering, and managing active & logically removed games."""
     def __init__(self, dashboard, parent=None):
         super().__init__(parent)
         self.dashboard = dashboard
+        self._pageSize = 300
+        self._currentLimit = self._pageSize
+        self._totalMatching = 0
         self._searchTimer = QTimer(self)
         self._searchTimer.setSingleShot(True)
         self._searchTimer.setInterval(200)
-        self._searchTimer.timeout.connect(self.refreshTable)
+        self._searchTimer.timeout.connect(self._resetAndRefresh)
         self._build_ui()
 
     def _build_ui(self):
@@ -73,13 +79,28 @@ class DatabaseBrowserWidget(QFrame):
         self.searchBox = QLineEdit()
         self.searchBox.setPlaceholderText("🔍 Buscar jogo...")
         self.searchBox.setClearButtonEnabled(True)
-        self.searchBox.setFixedWidth(220)
+        self.searchBox.setFixedWidth(210)
         self.searchBox.textChanged.connect(self.onSearchChanged)
         topRow.addWidget(self.searchBox)
 
-        # Filter Dropdown
+        # Source Dropdown
+        self.sourceCombo = QComboBox()
+        self.sourceCombo.addItems(["Todas as Fontes", "Playnite", "eXoDOS", "Atalhos", "Local"])
+        self.sourceCombo.currentIndexChanged.connect(self.onFilterChanged)
+        topRow.addWidget(self.sourceCombo)
+
+        # Status Filter Dropdown
         self.filterCombo = QComboBox()
-        self.filterCombo.addItems(["Todos", "Instalados", "Não Instalados", "Não Jogados", "Zerados", "Favoritos"])
+        self.filterCombo.addItems([
+            "Todos",
+            "Instalados",
+            "Backlog Acionável",
+            "Não Instalados",
+            "Não Jogados",
+            "Zerados",
+            "Favoritos",
+            "🗑️ Removidos"
+        ])
         self.filterCombo.currentIndexChanged.connect(self.onFilterChanged)
         topRow.addWidget(self.filterCombo)
 
@@ -87,8 +108,8 @@ class DatabaseBrowserWidget(QFrame):
 
         # 2. Table Widget
         self.table = QTableWidget()
-        self.table.setColumnCount(6)
-        self.table.setHorizontalHeaderLabels(["Título do Jogo", "Plataforma", "Instalado", "Vezes", "Último Acesso", "Status"])
+        self.table.setColumnCount(7)
+        self.table.setHorizontalHeaderLabels(["Título do Jogo", "Fonte", "Plataforma", "Instalado", "Vezes", "Último Acesso", "Status / Remoção"])
         self.table.verticalHeader().setVisible(False)
         self.table.setAlternatingRowColors(True)
         self.table.setStyleSheet("""
@@ -105,15 +126,18 @@ class DatabaseBrowserWidget(QFrame):
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(5, QHeaderView.ResizeMode.Interactive)
+        header.setSectionResizeMode(6, QHeaderView.ResizeMode.Interactive)
 
-        self.table.setColumnWidth(1, 135)
-        self.table.setColumnWidth(2, 85)
-        self.table.setColumnWidth(3, 65)
-        self.table.setColumnWidth(4, 125)
-        self.table.setColumnWidth(5, 95)
+        self.table.setColumnWidth(1, 80)
+        self.table.setColumnWidth(2, 130)
+        self.table.setColumnWidth(3, 80)
+        self.table.setColumnWidth(4, 60)
+        self.table.setColumnWidth(5, 125)
+        self.table.setColumnWidth(6, 155)
         self.table.verticalHeader().setDefaultSectionSize(34)
 
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.doubleClicked.connect(self.onTableDoubleClicked)
         self.table.itemSelectionChanged.connect(self.onTableSelectionChanged)
@@ -126,10 +150,44 @@ class DatabaseBrowserWidget(QFrame):
 
         # 3. Bottom Actions
         botRow = QHBoxLayout()
-        hintLabel = QLabel("💡 Duplo clique para jogar • Botão direito para opções")
-        hintLabel.setStyleSheet("color: #64748b; font-size: 11px;")
-        botRow.addWidget(hintLabel)
+        botRow.setSpacing(8)
+        self.hintLabel = QLabel("💡 Duplo clique para jogar • Botão direito para opções (Ctrl/Shift para seleção múltipla)")
+        self.hintLabel.setStyleSheet("color: #64748b; font-size: 11px;")
+        botRow.addWidget(self.hintLabel)
         botRow.addStretch()
+
+        # Buttons for Removidos (Soft-Deleted) view
+        self.btnRestoreSelected = QPushButton("↩ Restaurar")
+        self.btnRestoreSelected.setObjectName("BtnSecondary")
+        self.btnRestoreSelected.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnRestoreSelected.clicked.connect(self.onRestoreSelected)
+        self.btnRestoreSelected.hide()
+        botRow.addWidget(self.btnRestoreSelected)
+
+        self.btnHardDeleteSelected = QPushButton("🔥 Excluir Fisicamente")
+        self.btnHardDeleteSelected.setObjectName("BtnSecondary")
+        self.btnHardDeleteSelected.setStyleSheet("color: #fca5a5; border-color: #b91c1c;")
+        self.btnHardDeleteSelected.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnHardDeleteSelected.clicked.connect(self.onHardDeleteSelected)
+        self.btnHardDeleteSelected.hide()
+        botRow.addWidget(self.btnHardDeleteSelected)
+
+        self.btnCleanNoHistory = QPushButton("🧹 Limpar sem Histórico")
+        self.btnCleanNoHistory.setObjectName("BtnSecondary")
+        self.btnCleanNoHistory.setStyleSheet("color: #fde68a; border-color: #b45309;")
+        self.btnCleanNoHistory.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnCleanNoHistory.setToolTip("Exclui fisicamente apenas jogos removidos logicamente que nunca foram jogados, zerados ou favoritados")
+        self.btnCleanNoHistory.clicked.connect(self.onCleanDeletedNoHistory)
+        self.btnCleanNoHistory.hide()
+        botRow.addWidget(self.btnCleanNoHistory)
+
+        # Pagination
+        self.btnLoadMore = QPushButton("⏬ Carregar mais")
+        self.btnLoadMore.setObjectName("BtnSecondary")
+        self.btnLoadMore.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnLoadMore.clicked.connect(self.onLoadMore)
+        self.btnLoadMore.hide()
+        botRow.addWidget(self.btnLoadMore)
 
         self.btnPlaySelected = QPushButton("▶ Jogar Selecionado")
         self.btnPlaySelected.setObjectName("BtnSecondary")
@@ -139,14 +197,60 @@ class DatabaseBrowserWidget(QFrame):
 
         layout.addLayout(botRow)
 
+    def _is_deleted_mode(self) -> bool:
+        return "removidos" in self.filterCombo.currentText().lower()
+
+    def _get_source_filter(self) -> str:
+        txt = self.sourceCombo.currentText().lower()
+        if "todas" in txt:
+            return "all"
+        return txt
+
+    def _resetAndRefresh(self):
+        self._currentLimit = self._pageSize
+        self.refreshTable()
+
+    def _get_selected_game_names(self):
+        rows = sorted({idx.row() for idx in self.table.selectedIndexes()})
+        names = []
+        for r in rows:
+            it = self.table.item(r, 0)
+            if it:
+                g = it.data(Qt.ItemDataRole.UserRole)
+                if g:
+                    names.append(g)
+        return names
+
     def refreshTable(self):
         query = self.searchBox.text().strip()
         status_filter = self.filterCombo.currentText()
-        cfg = getattr(self.dashboard, 'config', None)
-        limit = getattr(cfg, 'uiTableLimit', 400) if cfg else 400
-        rows = getGamesList(filterText=query, statusFilter=status_filter, limit=limit)
+        source_filter = self._get_source_filter()
+        is_deleted = self._is_deleted_mode()
 
-        self.countBadge.setText(f"{len(rows)} jogos")
+        self._totalMatching = countGamesList(
+            filterText=query,
+            statusFilter=status_filter,
+            sourceFilter=source_filter
+        )
+        rows = getGamesList(
+            filterText=query,
+            statusFilter=status_filter,
+            sourceFilter=source_filter,
+            limit=self._currentLimit
+        )
+
+        # Toggle contextual toolbar buttons
+        self.btnRestoreSelected.setVisible(is_deleted)
+        self.btnHardDeleteSelected.setVisible(is_deleted)
+        self.btnCleanNoHistory.setVisible(is_deleted)
+        self.btnPlaySelected.setVisible(not is_deleted)
+        self.btnLoadMore.setVisible(len(rows) < self._totalMatching)
+
+        if self._totalMatching > len(rows):
+            self.countBadge.setText(f"{len(rows):,} de {self._totalMatching:,} jogos")
+        else:
+            self.countBadge.setText(f"{len(rows):,} jogos")
+
         self.table.setRowCount(len(rows))
         for row_idx, r in enumerate(rows):
             game_name = r[1]
@@ -155,6 +259,9 @@ class DatabaseBrowserWidget(QFrame):
             finished = r[4] or 0
             favorite = r[5] or 0
             installed = r[6] if len(r) >= 7 else 1
+            source = (r[7] if len(r) >= 8 and r[7] else "local").upper()
+            deleted_at = r[8] if len(r) >= 9 else None
+            deleted_reason = r[9] if len(r) >= 10 else None
 
             display_title = formatDisplayName(game_name)
             platform = detectPlatform(game_name)
@@ -165,42 +272,52 @@ class DatabaseBrowserWidget(QFrame):
             titleItem.setData(Qt.ItemDataRole.UserRole + 2, favorite)
             titleItem.setData(Qt.ItemDataRole.UserRole + 3, finished)
 
+            sourceItem = QTableWidgetItem(source)
+            sourceItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            sourceItem.setForeground(QColor("#7dd3fc" if source == "PLAYNITE" else "#a78bfa" if source == "EXODOS" else "#94a3b8"))
+
             platItem = QTableWidgetItem(platform)
             platItem.setForeground(QColor(getPlatformColor(platform)))
 
             installedItem = QTableWidgetItem("✔ Sim" if installed else "⏳ Não")
             installedItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            if installed:
-                installedItem.setForeground(QColor("#10b981"))
-            else:
-                installedItem.setForeground(QColor("#818cf8"))
+            installedItem.setForeground(QColor("#10b981" if installed else "#818cf8"))
 
             timesItem = QTableWidgetItem(f"{times_played}x")
             timesItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            timesItem.setForeground(QColor("#94a3b8"))
+            timesItem.setForeground(QColor("#fbbf24" if times_played > 0 else "#94a3b8"))
 
             lastItem = QTableWidgetItem(str(last_played).split(".")[0])
             lastItem.setForeground(QColor("#94a3b8"))
 
-            statusItem = QTableWidgetItem("✔ Zerado" if finished else "Em aberto")
-            statusItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-            if finished:
-                statusItem.setForeground(QColor("#10b981"))
+            if is_deleted:
+                reason_label = deleted_reason or "removido"
+                del_date = str(deleted_at).split(" ")[0] if deleted_at else ""
+                statusItem = QTableWidgetItem(f"🗑️ {reason_label} {del_date}".strip())
+                statusItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                statusItem.setForeground(QColor("#f87171"))
             else:
-                statusItem.setForeground(QColor("#64748b"))
+                statusItem = QTableWidgetItem("✔ Zerado" if finished else "Em aberto")
+                statusItem.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                statusItem.setForeground(QColor("#10b981" if finished else "#64748b"))
 
             self.table.setItem(row_idx, 0, titleItem)
-            self.table.setItem(row_idx, 1, platItem)
-            self.table.setItem(row_idx, 2, installedItem)
-            self.table.setItem(row_idx, 3, timesItem)
-            self.table.setItem(row_idx, 4, lastItem)
-            self.table.setItem(row_idx, 5, statusItem)
+            self.table.setItem(row_idx, 1, sourceItem)
+            self.table.setItem(row_idx, 2, platItem)
+            self.table.setItem(row_idx, 3, installedItem)
+            self.table.setItem(row_idx, 4, timesItem)
+            self.table.setItem(row_idx, 5, lastItem)
+            self.table.setItem(row_idx, 6, statusItem)
+
+    def onLoadMore(self):
+        self._currentLimit += self._pageSize
+        self.refreshTable()
 
     def onSearchChanged(self, text):
         self._searchTimer.start(200)
 
     def onFilterChanged(self, idx):
-        self.refreshTable()
+        self._resetAndRefresh()
 
     def onTableSelectionChanged(self):
         row = self.table.currentRow()
@@ -236,10 +353,13 @@ class DatabaseBrowserWidget(QFrame):
                     logger.info(f"Installing uninstalled game from Database Table: {target}")
                     success = installGame(target)
                     if success:
+                        if hasattr(self.dashboard, 'startInstallMonitor'):
+                            self.dashboard.startInstallMonitor(target)
                         QMessageBox.information(
                             self,
                             "Instalação Acionada",
-                            f"A instalação/preparação do jogo foi acionada:<br><br><b>{formatDisplayName(target)}</b>"
+                            f"A instalação/preparação do jogo foi acionada:<br><br><b>{formatDisplayName(target)}</b><br><br>"
+                            f"O app irá monitorar e avisar automaticamente quando a instalação terminar."
                         )
                     else:
                         QMessageBox.warning(
@@ -257,7 +377,69 @@ class DatabaseBrowserWidget(QFrame):
             QMessageBox.information(self, "Aviso", "Por favor, selecione um jogo na tabela primeiro.")
 
     def onTableDoubleClicked(self, index):
+        if self._is_deleted_mode():
+            return
         self.onPlaySelected()
+
+    def onRestoreSelected(self):
+        names = self._get_selected_game_names()
+        if not names:
+            QMessageBox.information(self, "Restaurar", "Selecione um ou mais jogos na tabela.")
+            return
+        cnt = restoreGames(names)
+        self.refreshTable()
+        if hasattr(self.dashboard, 'refreshStats'):
+            self.dashboard.refreshStats()
+        QMessageBox.information(self, "Restaurado", f"{cnt} jogo(s) restaurado(s) para a biblioteca ativa.")
+
+    def onHardDeleteSelected(self):
+        names = self._get_selected_game_names()
+        if not names:
+            QMessageBox.information(self, "Excluir Fisicamente", "Selecione um ou mais jogos removidos logicamente.")
+            return
+        # Warn if any selected game has history
+        history_count = 0
+        for n in names:
+            info = findGameInfo(n)
+            if info and ((info[2] or 0) > 0 or (info[4] or 0) > 0 or (info[5] or 0) > 0):
+                history_count += 1
+        warn = (
+            f"<br><br><b style='color:#f87171;'>⚠️ ATENÇÃO: {history_count} jogo(s) selecionado(s) possuem "
+            f"histórico de execução, zeramento ou favorito!</b>"
+            if history_count > 0 else ""
+        )
+        reply = QMessageBox.warning(
+            self,
+            "Confirmar Exclusão Física",
+            f"Deseja excluir <b>permanentemente</b> {len(names)} jogo(s) do banco de dados?{warn}<br><br>"
+            f"Essa ação não pode ser desfeita.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        cnt = hardDeleteGames(names)
+        self.refreshTable()
+        if hasattr(self.dashboard, 'refreshStats'):
+            self.dashboard.refreshStats()
+        QMessageBox.information(self, "Excluído", f"{cnt} jogo(s) removido(s) fisicamente do banco.")
+
+    def onCleanDeletedNoHistory(self):
+        reply = QMessageBox.question(
+            self,
+            "Limpar Removidos sem Histórico",
+            "Deseja excluir fisicamente todos os jogos <b>removidos logicamente</b> que nunca foram "
+            "jogados (0x), não estão zerados e não são favoritos?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        cnt = cleanDeletedWithoutHistory()
+        self.refreshTable()
+        if hasattr(self.dashboard, 'refreshStats'):
+            self.dashboard.refreshStats()
+        QMessageBox.information(self, "Limpeza Concluída", f"{cnt} registro(s) sem histórico excluído(s) fisicamente.")
 
     def onTableContextMenu(self, pos):
         item = self.table.itemAt(pos)
@@ -271,13 +453,32 @@ class DatabaseBrowserWidget(QFrame):
         is_installed = title_item.data(Qt.ItemDataRole.UserRole + 1)
         favorite = title_item.data(Qt.ItemDataRole.UserRole + 2)
         finished = title_item.data(Qt.ItemDataRole.UserRole + 3)
+        selected = self._get_selected_game_names() or [target]
+        is_deleted = self._is_deleted_mode()
 
         menu = QMenu(self)
+        if is_deleted:
+            action_restore = menu.addAction(f"↩ Restaurar ({len(selected)})")
+            action_hard_del = menu.addAction(f"🔥 Excluir fisicamente ({len(selected)})")
+            menu.addSeparator()
+            action_intel = menu.addAction("ℹ️ Ver Guia & Dicas (Intel)")
+            chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
+            if chosen == action_restore:
+                self.onRestoreSelected()
+            elif chosen == action_hard_del:
+                self.onHardDeleteSelected()
+            elif chosen == action_intel:
+                GameIntelDialog(target, parent=self).exec()
+            return
+
         action_play = menu.addAction("▶ Jogar Jogo" if is_installed else "📥 Instalar Jogo")
-        action_intel = menu.addAction("ℹ️ Ver Guia & Dicas (Intel)")
+        action_folder = menu.addAction("📂 Abrir Pasta")
+        action_intel = menu.addAction("ℹ️ Ver Guia & Análises (Intel)")
         menu.addSeparator()
         action_fav = menu.addAction("⭐ Desfavoritar" if favorite else "⭐ Favoritar")
         action_fin = menu.addAction("✔ Desmarcar Zerado" if finished else "✔ Marcar como Zerado")
+        menu.addSeparator()
+        action_soft_del = menu.addAction(f"🗑️ Remover logicamente ({len(selected)})")
 
         chosen = menu.exec(self.table.viewport().mapToGlobal(pos))
         if not chosen:
@@ -285,6 +486,12 @@ class DatabaseBrowserWidget(QFrame):
 
         if chosen == action_play:
             self.onPlaySelected()
+        elif chosen == action_folder:
+            cfg = getattr(self.dashboard, 'config', None)
+            pn_path = getattr(cfg, 'playnitePath', '') if cfg else ''
+            ok, msg = openGameFolder(target, playnitePath=pn_path)
+            if not ok:
+                QMessageBox.warning(self, "Abrir Pasta", msg)
         elif chosen == action_intel:
             dlg = GameIntelDialog(target, parent=self)
             dlg.exec()
@@ -302,3 +509,13 @@ class DatabaseBrowserWidget(QFrame):
                 self.dashboard.updateHeroDisplay(target)
             if hasattr(self.dashboard, 'refreshStats'):
                 self.dashboard.refreshStats()
+        elif chosen == action_soft_del:
+            cnt = softDeleteGames(selected, reason="manual")
+            self.refreshTable()
+            if hasattr(self.dashboard, 'refreshStats'):
+                self.dashboard.refreshStats()
+            QMessageBox.information(
+                self,
+                "Removido Logicamente",
+                f"{cnt} jogo(s) movido(s) para <b>🗑️ Removidos</b>.<br>Todo o histórico foi preservado."
+            )

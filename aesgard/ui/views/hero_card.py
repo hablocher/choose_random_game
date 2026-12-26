@@ -566,10 +566,13 @@ class HeroCardWidget(QFrame):
             logger.info(f"Installing uninstalled game: {target}")
             success = installGame(target)
             if success:
+                if hasattr(self.dashboard, 'startInstallMonitor'):
+                    self.dashboard.startInstallMonitor(target)
                 QMessageBox.information(
                     self,
                     "Instalação Acionada",
-                    f"A instalação/preparação do jogo foi acionada:<br><br><b>{formatDisplayName(target)}</b>"
+                    f"A instalação/preparação do jogo foi acionada:<br><br><b>{formatDisplayName(target)}</b><br><br>"
+                    f"O app irá verificar automaticamente e avisar quando a instalação terminar."
                 )
             else:
                 QMessageBox.warning(
