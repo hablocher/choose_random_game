@@ -416,7 +416,7 @@ class SpinningWheelWidget(QWidget):
 
 class WheelPanelWidget(QFrame):
     """Embedded centerpiece Wheel of Fortune panel displayed directly on the main screen,
-    with a gentle, slow Ken Burns crossfade background built from the slice covers."""
+    with a calm After Dark 'Flying Toasters' inspired background using the slice covers."""
     winnerSelected = pyqtSignal(str)
     refreshRequested = pyqtSignal()
 
@@ -427,39 +427,70 @@ class WheelPanelWidget(QFrame):
         self.setObjectName("WheelPanel")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, False)
 
-        # Gentle animated background state (zero flashing / slow Ken Burns crossfade)
+        # After Dark 'Flying Toasters' style floating covers state
         self._bg_covers: dict[str, QPixmap] = {}
         self._bg_order: list[str] = []
-        self._bg_idx = 0
-        self._bg_curr: str | None = None
-        self._bg_next: str | None = None
-        self._bg_fade = 0.0          # 0.0 -> 1.0 crossfade progress
-        self._bg_is_fading = False
-        self._bg_phase = 0.0         # continuous slow drift/zoom phase
-        self._bg_hold_ticks = 0      # holds current cover for ~7s before gentle fade
+        self._flyers: list[dict] = []
+        self._fly_rng = random.Random()
+        self._bg_seeded = False
 
         self._bg_timer = QTimer(self)
-        self._bg_timer.setInterval(50)  # smooth 20 FPS, gentle & low CPU
+        self._bg_timer.setInterval(40)  # smooth 25 FPS
         self._bg_timer.timeout.connect(self._step_bg)
         self._bg_timer.start()
 
         self._build_ui()
 
+    def _spawn_flyer(self, entry: str, random_pos: bool = False) -> dict:
+        w = max(self.width(), 720)
+        h = max(self.height(), 560)
+        depth = self._fly_rng.uniform(0.55, 1.0)  # parallax layer
+        size = int(52 + 44 * depth)
+        speed = 0.75 + 1.15 * depth  # gentle diagonal glide (top-right -> bottom-left)
+        if random_pos:
+            x = self._fly_rng.uniform(-size, w + size)
+            y = self._fly_rng.uniform(-size, h + size)
+        else:
+            # Enter smoothly from top or right edge
+            if self._fly_rng.random() < 0.5:
+                x = self._fly_rng.uniform(w * 0.25, w + size * 1.4)
+                y = -size - self._fly_rng.uniform(10, 90)
+            else:
+                x = w + self._fly_rng.uniform(10, 90)
+                y = self._fly_rng.uniform(-size, h * 0.65)
+        return {
+            "entry": entry,
+            "x": x,
+            "y": y,
+            "vx": -speed,
+            "vy": speed * 0.68,
+            "size": size,
+            "depth": depth,
+            "wing_phase": self._fly_rng.uniform(0.0, 2.0 * math.pi),
+            "wing_speed": 0.14 + 0.08 * depth,
+            "tilt": self._fly_rng.uniform(-6.0, 6.0),
+        }
+
     def register_bg_cover(self, entry: str, pix: QPixmap):
-        """Stores a softly downscaled copy of a cover for smooth bokeh background rendering."""
+        """Registers a crisp scaled cover for the Flying Covers animation."""
         if not pix or pix.isNull():
             return
-        # Tiny smooth downscale creates natural soft bokeh at ~0% CPU cost when upscaled
-        soft_pix = pix.scaled(
-            48, 48,
+        thumb = pix.scaled(
+            110, 110,
             Qt.AspectRatioMode.KeepAspectRatioByExpanding,
             Qt.TransformationMode.SmoothTransformation
         )
-        self._bg_covers[entry] = soft_pix
+        self._bg_covers[entry] = thumb
         if entry not in self._bg_order:
             self._bg_order.append(entry)
-        if self._bg_curr is None:
-            self._bg_curr = entry
+
+        # Spawn initial flock up to 10 flyers across the panel
+        if len(self._flyers) < 10:
+            self._flyers.append(self._spawn_flyer(entry, random_pos=True))
+            # Add a second pass once we have a few covers so the sky feels nicely populated
+            if len(self._flyers) < 10 and len(self._bg_order) >= 2 and self._fly_rng.random() < 0.5:
+                self._flyers.append(self._spawn_flyer(entry, random_pos=True))
+            self._flyers.sort(key=lambda f: f["depth"])
             self.update()
 
     def stop_bg_animation(self):
@@ -467,61 +498,93 @@ class WheelPanelWidget(QFrame):
             self._bg_timer.stop()
 
     def _step_bg(self):
-        # Very slow sinusoidal drift (~25s full cycle)
-        self._bg_phase = (self._bg_phase + 0.012) % (2.0 * math.pi)
-
-        if len(self._bg_order) >= 2:
-            if self._bg_is_fading:
-                # ~2.5s smooth crossfade (50 ticks * 50ms)
-                self._bg_fade += 0.02
-                if self._bg_fade >= 1.0:
-                    self._bg_curr = self._bg_next
-                    self._bg_next = None
-                    self._bg_fade = 0.0
-                    self._bg_is_fading = False
-                    self._bg_hold_ticks = 0
-            else:
-                self._bg_hold_ticks += 1
-                # Hold each cover calmly for ~7 seconds (140 ticks * 50ms)
-                if self._bg_hold_ticks >= 140:
-                    self._bg_idx = (self._bg_idx + 1) % len(self._bg_order)
-                    nxt = self._bg_order[self._bg_idx]
-                    if nxt == self._bg_curr and len(self._bg_order) > 1:
-                        self._bg_idx = (self._bg_idx + 1) % len(self._bg_order)
-                        nxt = self._bg_order[self._bg_idx]
-                    self._bg_next = nxt
-                    self._bg_fade = 0.0
-                    self._bg_is_fading = True
-
-        if self._bg_curr is not None:
-            self.update()
-
-    def _draw_soft_cover(self, painter: QPainter, pix: QPixmap, opacity: float, phase_offset: float):
-        if not pix or pix.isNull() or opacity <= 0.005:
+        if not self._flyers:
             return
-        w = self.width()
-        h = self.height()
-        # Gentle Ken Burns zoom (1.08 -> 1.16) and tiny horizontal/vertical drift
-        zoom = 1.12 + 0.04 * math.sin(self._bg_phase + phase_offset)
-        dx = 12.0 * math.sin(self._bg_phase * 0.7 + phase_offset)
-        dy = 8.0 * math.cos(self._bg_phase * 0.5 + phase_offset)
+        w = max(self.width(), 1)
+        h = max(self.height(), 1)
+        for f in self._flyers:
+            f["x"] += f["vx"]
+            f["y"] += f["vy"]
+            f["wing_phase"] = (f["wing_phase"] + f["wing_speed"]) % (2.0 * math.pi)
+            margin = f["size"] + 48
+            if f["x"] < -margin or f["y"] > h + margin:
+                # Respawn at top-right with a cover from the pool
+                next_entry = (
+                    self._fly_rng.choice(self._bg_order)
+                    if self._bg_order else f["entry"]
+                )
+                new_f = self._spawn_flyer(next_entry, random_pos=False)
+                f.update(new_f)
+        self.update()
 
-        tw = w * zoom
-        th = h * zoom
-        # Keep aspect fill
-        pw, ph = pix.width(), pix.height()
-        if pw > 0 and ph > 0:
-            scale = max(tw / pw, th / ph)
-            dw, dh = pw * scale, ph * scale
-        else:
-            dw, dh = tw, th
+    def _draw_wing(self, painter: QPainter, x: float, y: float, size: float, side: int, flap: float):
+        """Draws a classic stylized After Dark wing flapping smoothly on the side of a cover."""
+        # side: -1 = left wing, +1 = right wing
+        wlen = size * 0.48
+        wh = size * 0.24
+        lift = flap * size * 0.26  # smooth vertical wingbeat
 
-        x = (w - dw) / 2.0 + dx
-        y = (h - dh) / 2.0 + dy
+        wing = QPolygonF([
+            QPointF(x, y - wh * 0.3),
+            QPointF(x + side * wlen * 0.55, y - wh - lift),
+            QPointF(x + side * wlen, y - wh * 0.2 - lift * 0.8),
+            QPointF(x + side * wlen * 0.82, y + wh * 0.35 - lift * 0.3),
+            QPointF(x + side * wlen * 0.45, y + wh * 0.55),
+            QPointF(x, y + wh * 0.45),
+        ])
+        wing_grad = QLinearGradient(x, y - wh - lift, x + side * wlen, y + wh)
+        wing_grad.setColorAt(0.0, QColor("#e0f2fe"))
+        wing_grad.setColorAt(0.55, QColor("#94a3b8"))
+        wing_grad.setColorAt(1.0, QColor("#475569"))
+        painter.setPen(QPen(QColor(226, 232, 240, 200), 1.0))
+        painter.setBrush(QBrush(wing_grad))
+        painter.drawPolygon(wing)
+
+        # Feather lines
+        painter.setPen(QPen(QColor(15, 23, 42, 130), 0.9))
+        painter.drawLine(
+            QPointF(x + side * wlen * 0.25, y + wh * 0.05),
+            QPointF(x + side * wlen * 0.78, y - wh * 0.05 - lift * 0.55)
+        )
+
+    def _draw_flying_cover(self, painter: QPainter, f: dict):
+        pix = self._bg_covers.get(f["entry"])
+        if not pix or pix.isNull():
+            return
+        size = f["size"]
+        depth = f["depth"]
+        flap = math.sin(f["wing_phase"])  # -1.0 .. +1.0
+        bob_y = -flap * 2.5 * depth       # tiny lift on downstroke
 
         painter.save()
-        painter.setOpacity(opacity)
-        painter.drawPixmap(QRectF(x, y, dw, dh), pix, QRectF(0, 0, pw, ph))
+        painter.translate(f["x"], f["y"] + bob_y)
+        painter.rotate(f["tilt"])
+        painter.setOpacity(0.36 + 0.32 * depth)  # clearly visible (0.54 .. 0.68)
+
+        # Draw left & right flapping wings behind the cover
+        self._draw_wing(painter, -size * 0.44, -size * 0.04, size, -1, flap)
+        self._draw_wing(painter, size * 0.44, -size * 0.04, size, 1, flap)
+
+        # Soft drop shadow
+        shadow_rect = QRectF(-size / 2.0 + 4, -size / 2.0 + 6, size, size)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 120))
+        painter.drawRoundedRect(shadow_rect, 8, 8)
+
+        # Clipped rounded cover art
+        cover_rect = QRectF(-size / 2.0, -size / 2.0, size, size)
+        cover_clip = QPainterPath()
+        cover_clip.addRoundedRect(cover_rect, 8, 8)
+        painter.save()
+        painter.setClipPath(cover_clip)
+        painter.drawPixmap(cover_rect, pix, QRectF(0, 0, pix.width(), pix.height()))
+        painter.restore()
+
+        # Crisp metallic/ice rim border
+        painter.setPen(QPen(QColor("#7dd3fc"), 1.6))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(cover_rect, 8, 8)
+
         painter.restore()
 
     def paintEvent(self, event):
@@ -536,30 +599,22 @@ class WheelPanelWidget(QFrame):
         painter.save()
         painter.setClipPath(clip)
 
-        # Base dark Yukon Night fill
-        base_grad = QLinearGradient(0, 0, 0, self.height())
-        base_grad.setColorAt(0.0, QColor(12, 21, 34, 240))
-        base_grad.setColorAt(1.0, QColor(7, 13, 22, 248))
+        # Base deep night sky gradient (After Dark vibe)
+        base_grad = QLinearGradient(0, 0, self.width(), self.height())
+        base_grad.setColorAt(0.0, QColor("#091322"))
+        base_grad.setColorAt(0.5, QColor("#060c16"))
+        base_grad.setColorAt(1.0, QColor("#0b1829"))
         painter.fillRect(self.rect(), base_grad)
 
-        # Crossfading soft-bokeh slice covers (calm, low opacity, never flashy)
-        curr_pix = self._bg_covers.get(self._bg_curr) if self._bg_curr else None
-        next_pix = self._bg_covers.get(self._bg_next) if self._bg_next else None
+        # Draw Flying Covers (sorted back-to-front by depth)
+        for f in self._flyers:
+            self._draw_flying_cover(painter, f)
 
-        if curr_pix:
-            # Smoothstep ease-in-out curve for the fade
-            t = max(0.0, min(1.0, self._bg_fade))
-            smooth_t = t * t * (3.0 - 2.0 * t)
-            base_alpha = 0.28
-            self._draw_soft_cover(painter, curr_pix, base_alpha * (1.0 - smooth_t if next_pix else 1.0), 0.0)
-            if next_pix:
-                self._draw_soft_cover(painter, next_pix, base_alpha * smooth_t, 1.8)
-
-        # Deep atmospheric vignette overlay to guarantee crisp wheel & text contrast
-        vig = QRadialGradient(QPointF(self.width() / 2.0, self.height() / 2.0), max(self.width(), self.height()) * 0.65)
-        vig.setColorAt(0.0, QColor(7, 13, 22, 130))
-        vig.setColorAt(0.65, QColor(7, 13, 22, 185))
-        vig.setColorAt(1.0, QColor(5, 9, 16, 232))
+        # Very light edge vignette so flyers stay clearly visible while edges frame nicely
+        vig = QRadialGradient(QPointF(self.width() / 2.0, self.height() / 2.0), max(self.width(), self.height()) * 0.72)
+        vig.setColorAt(0.0, QColor(6, 12, 22, 25))
+        vig.setColorAt(0.75, QColor(6, 12, 22, 55))
+        vig.setColorAt(1.0, QColor(4, 8, 15, 130))
         painter.fillRect(self.rect(), vig)
 
         painter.restore()
@@ -654,12 +709,7 @@ class WheelPanelWidget(QFrame):
         keep = set(self.candidates)
         self._bg_covers = {k: v for k, v in self._bg_covers.items() if k in keep}
         self._bg_order = [e for e in self._bg_order if e in keep]
-        if self._bg_curr not in keep:
-            self._bg_curr = self._bg_order[0] if self._bg_order else None
-            self._bg_next = None
-            self._bg_fade = 0.0
-            self._bg_is_fading = False
-            self._bg_idx = 0
+        self._flyers = [f for f in self._flyers if f["entry"] in keep]
         self.wheel.set_candidates(self.candidates)
         self.lblCount.setText(f"{len(self.candidates)} presas na roleta")
         if not self.wheel.is_spinning:
