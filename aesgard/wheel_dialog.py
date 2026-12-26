@@ -11,10 +11,12 @@ from PyQt6.QtGui import (
     QColor, QPainter, QBrush, QPen, QFont, QPainterPath, QLinearGradient, QPolygonF
 )
 from PyQt6.QtWidgets import (
-    QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget, QGraphicsDropShadowEffect
+    QDialog, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QWidget,
+    QSizePolicy
 )
 
 from aesgard.ui import formatDisplayName, detectPlatform
+from aesgard.sound import get_sound_manager
 
 
 class SpinningWheelWidget(QWidget):
@@ -30,28 +32,56 @@ class SpinningWheelWidget(QWidget):
 
     def __init__(self, candidates: list[str], parent=None):
         super().__init__(parent)
-        self.candidates = candidates if candidates else ["Jogo 1", "Jogo 2", "Jogo 3"]
+        self.candidates = list(candidates) if candidates else ["Jogo 1", "Jogo 2", "Jogo 3"]
         self.angle = 0.0  # Current rotation angle in degrees
         self.angular_velocity = 0.0
         self.is_spinning = False
-        self.setMinimumSize(440, 440)
+        self._last_slice_idx = -1
+        self.setMinimumSize(300, 300)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
         # Animation timer (approx 60 FPS)
         self.timer = QTimer(self)
         self.timer.setInterval(16)
         self.timer.timeout.connect(self._step_spin)
 
+    def set_candidates(self, candidates: list[str]):
+        """Updates the wheel slices dynamically when not spinning."""
+        if self.is_spinning:
+            return
+        self.candidates = list(candidates) if candidates else ["Jogo 1", "Jogo 2", "Jogo 3"]
+        self._last_slice_idx = -1
+        self.update()
+
     def start_spin(self):
         if self.is_spinning:
             return
         self.is_spinning = True
+        self._last_slice_idx = self._get_selected_index()
         # Random initial velocity between 28 and 42 degrees/frame + extra spins
         self.angular_velocity = random.uniform(28.0, 42.0)
         self.timer.start()
 
+    def _get_selected_index(self) -> int:
+        n = len(self.candidates)
+        if n == 0:
+            return 0
+        slice_angle = 360.0 / n
+        pointer_deg = 90.0
+        rel_deg = (pointer_deg - self.angle) % 360.0
+        return int(rel_deg // slice_angle) % n
+
     def _step_spin(self):
         if self.angular_velocity > 0.08:
             self.angle = (self.angle + self.angular_velocity) % 360.0
+            # Play tick sound whenever the top pointer crosses into a new slice
+            curr_idx = self._get_selected_index()
+            if curr_idx != self._last_slice_idx:
+                self._last_slice_idx = curr_idx
+                try:
+                    get_sound_manager().play("tick")
+                except Exception:
+                    pass
             # Exponential ease-out damping
             self.angular_velocity *= 0.982
             self.update()
@@ -61,23 +91,18 @@ class SpinningWheelWidget(QWidget):
             self.timer.stop()
             self.is_spinning = False
             self.update()
+            try:
+                get_sound_manager().play("reveal")
+            except Exception:
+                pass
             winner = self.get_selected_game()
             self.spinFinished.emit(winner)
 
     def get_selected_game(self) -> str:
-        """The indicator arrow is at the top (270 degrees in Qt coordinates, or 90 deg from top).
-        Qt drawPie starts at 3 o'clock (0 deg) and goes counter-clockwise.
-        Top is at 90 degrees (or -270).
-        """
-        n = len(self.candidates)
-        if n == 0:
+        """The indicator arrow is at the top (90 deg in Qt drawPie coordinates)."""
+        if not self.candidates:
             return ""
-        slice_angle = 360.0 / n
-        # Top pointer is at 90 degrees. Normalize relative to current rotation
-        pointer_deg = 90.0
-        rel_deg = (pointer_deg - self.angle) % 360.0
-        idx = int(rel_deg // slice_angle) % n
-        return self.candidates[idx]
+        return self.candidates[self._get_selected_index()]
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -113,6 +138,7 @@ class SpinningWheelWidget(QWidget):
 
         # Draw Wheel Slices
         rect = QRectF(center_x - radius, center_y - radius, radius * 2, radius * 2)
+        font_pt = max(7, min(10, int(radius / 18)))
 
         for i, cand in enumerate(self.candidates):
             start_deg = (self.angle + i * slice_angle) % 360.0
@@ -130,19 +156,19 @@ class SpinningWheelWidget(QWidget):
 
             # Draw candidate label along slice radius
             painter.save()
-            mid_deg = math.radians(start_deg + slice_angle / 2.0)
             painter.translate(center_x, center_y)
-            painter.rotate(- (start_deg + slice_angle / 2.0))
+            painter.rotate(-(start_deg + slice_angle / 2.0))
 
             label = formatDisplayName(cand)
-            if len(label) > 18:
-                label = label[:16] + ".."
+            max_chars = 20 if radius >= 180 else 15
+            if len(label) > max_chars:
+                label = label[:max_chars - 2] + ".."
 
             painter.setPen(QColor("#ffffff"))
-            font = QFont("Segoe UI", 9, QFont.Weight.Bold)
+            font = QFont("Segoe UI", font_pt, QFont.Weight.Bold)
             painter.setFont(font)
             # Text position along the arm
-            text_rect = QRectF(radius * 0.35, -12, radius * 0.58, 24)
+            text_rect = QRectF(radius * 0.28, -12, radius * 0.66, 24)
             painter.drawText(text_rect, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, label)
             painter.restore()
 
@@ -172,6 +198,150 @@ class SpinningWheelWidget(QWidget):
         painter.setPen(QPen(QColor("#ffffff"), 2))
         painter.setBrush(QBrush(QColor("#ef4444")))
         painter.drawPolygon(pointer)
+
+
+class WheelPanelWidget(QFrame):
+    """Embedded centerpiece Wheel of Fortune panel displayed directly on the main screen."""
+    winnerSelected = pyqtSignal(str)
+    refreshRequested = pyqtSignal()
+
+    def __init__(self, candidates: list[str], parent=None):
+        super().__init__(parent)
+        self.candidates = list(candidates) if candidates else []
+        self.winner = None
+        self.setObjectName("HeroCard")
+        self._build_ui()
+
+    def _build_ui(self):
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 12, 16, 14)
+        layout.setSpacing(10)
+
+        # Header
+        headerRow = QHBoxLayout()
+        title = QLabel("🎡 RODA DA FORTUNA")
+        title.setFont(QFont("Segoe UI", 12, QFont.Weight.Bold))
+        title.setStyleSheet("color: #38bdf8; letter-spacing: 0.8px;")
+
+        self.lblCount = QLabel(f"{len(self.candidates)} presas na roleta")
+        self.lblCount.setStyleSheet(
+            "background-color: #0f2238; color: #7dd3fc; border: 1px solid #1e354e; "
+            "border-radius: 6px; padding: 3px 10px; font-size: 10px; font-weight: bold;"
+        )
+
+        headerRow.addWidget(title)
+        headerRow.addStretch()
+        headerRow.addWidget(self.lblCount)
+        layout.addLayout(headerRow)
+
+        # Responsive Spinning Wheel centerpiece
+        self.wheel = SpinningWheelWidget(self.candidates, self)
+        self.wheel.spinFinished.connect(self._on_spin_finished)
+        layout.addWidget(self.wheel, 1)
+
+        # Result Banner
+        self.lblResult = QLabel("Gire a roleta para escolher a próxima presa!")
+        self.lblResult.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lblResult.setWordWrap(True)
+        self.lblResult.setStyleSheet("""
+            background: rgba(12, 21, 34, 0.9);
+            border: 1px solid #1e354e;
+            border-radius: 8px;
+            padding: 8px 12px;
+            font-size: 13px;
+            font-weight: bold;
+            color: #e2ecf5;
+        """)
+        layout.addWidget(self.lblResult)
+
+        # Action Controls
+        btnRow = QHBoxLayout()
+        btnRow.setSpacing(10)
+
+        self.btnSpin = QPushButton("🎡 GIRAR ROLETA!")
+        self.btnSpin.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnSpin.setFixedHeight(42)
+        self.btnSpin.setStyleSheet("""
+            QPushButton {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0284c7, stop:1 #10b981);
+                color: #ffffff;
+                font-weight: 900;
+                font-size: 14px;
+                border-radius: 10px;
+                border: none;
+                padding: 0 22px;
+            }
+            QPushButton:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #0369a1, stop:1 #34d399);
+            }
+            QPushButton:disabled {
+                background: #1c2b3d;
+                color: #64748b;
+            }
+        """)
+        self.btnSpin.clicked.connect(self.start_spin)
+        btnRow.addWidget(self.btnSpin, 2)
+
+        self.btnRefresh = QPushButton("🔀 Novas Fatias")
+        self.btnRefresh.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnRefresh.setFixedHeight(42)
+        self.btnRefresh.setObjectName("BtnSecondary")
+        self.btnRefresh.setToolTip("Sorteia um novo conjunto de jogos para as fatias da roleta")
+        self.btnRefresh.clicked.connect(self.refreshRequested.emit)
+        btnRow.addWidget(self.btnRefresh, 1)
+
+        layout.addLayout(btnRow)
+
+    def set_candidates(self, candidates: list[str]):
+        self.candidates = list(candidates) if candidates else []
+        self.wheel.set_candidates(self.candidates)
+        self.lblCount.setText(f"{len(self.candidates)} presas na roleta")
+        if not self.wheel.is_spinning:
+            self.lblResult.setText("Fatias atualizadas! Clique em Girar Roleta.")
+            self.lblResult.setStyleSheet("""
+                background: rgba(12, 21, 34, 0.9);
+                border: 1px solid #1e354e;
+                border-radius: 8px;
+                padding: 8px 12px;
+                font-size: 13px;
+                font-weight: bold;
+                color: #cbd5e1;
+            """)
+
+    def start_spin(self):
+        if self.wheel.is_spinning or not self.candidates:
+            return
+        self.btnSpin.setEnabled(False)
+        self.btnRefresh.setEnabled(False)
+        self.lblResult.setText("🌀 Girando a roleta...")
+        self.lblResult.setStyleSheet("""
+            background: rgba(30, 41, 59, 0.9);
+            border: 1px solid #00f2fe;
+            border-radius: 8px;
+            padding: 8px 12px;
+            font-size: 13px;
+            font-weight: bold;
+            color: #38bdf8;
+        """)
+        self.wheel.start_spin()
+
+    def _on_spin_finished(self, winner: str):
+        self.winner = winner
+        self.btnSpin.setEnabled(True)
+        self.btnRefresh.setEnabled(True)
+        name = formatDisplayName(winner)
+        plat = detectPlatform(winner)
+        self.lblResult.setText(f"🎉 SORTEADO: {name} [{plat}]")
+        self.lblResult.setStyleSheet("""
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(16, 185, 129, 0.2), stop:1 rgba(6, 182, 212, 0.2));
+            border: 2px solid #10b981;
+            border-radius: 8px;
+            padding: 8px 12px;
+            font-size: 13px;
+            font-weight: 900;
+            color: #34d399;
+        """)
+        self.winnerSelected.emit(winner)
 
 
 class WheelOfFortuneDialog(QDialog):
@@ -210,6 +380,7 @@ class WheelOfFortuneDialog(QDialog):
 
         # Wheel Widget
         self.wheel = SpinningWheelWidget(self.candidates, self)
+        self.wheel.setMinimumSize(440, 440)
         self.wheel.spinFinished.connect(self._on_spin_finished)
         layout.addWidget(self.wheel, alignment=Qt.AlignmentFlag.AlignCenter)
 

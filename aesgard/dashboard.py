@@ -5,6 +5,7 @@ Refactored modular orchestrator window coordinating UI views, audio, and streami
 """
 import os
 import sys
+import random
 import logging
 import webbrowser
 from PyQt6.QtWidgets import (
@@ -29,6 +30,7 @@ from aesgard.sound import get_sound_manager
 from aesgard.achievements import AchievementsDialog
 from aesgard.analytics import AnalyticsDialog
 from aesgard.config_dialog import ConfigDialog
+from aesgard.wheel_dialog import WheelPanelWidget
 from aesgard.ui import detectPlatform, formatDisplayName
 
 logger = logging.getLogger(__name__)
@@ -127,6 +129,10 @@ class GamingDashboard(QMainWindow):
         # View 4: Trilhas Percorridas (Live History)
         self.live_history_view = LiveHistoryView(self)
         self.stack.addWidget(self.live_history_view)
+
+        # View 5: Biblioteca Completa (Database Browser full-width)
+        self.database_browser = DatabaseBrowserWidget(self)
+        self.stack.addWidget(self.database_browser)
 
         # Initial Data Refresh
         self.updateHeroDisplay(self.currentChoice)
@@ -312,12 +318,18 @@ class GamingDashboard(QMainWindow):
         navLayout.setContentsMargins(6, 4, 6, 4)
         navLayout.setSpacing(6)
 
-        self.btnNavMain = QPushButton("🎲 Sorteador & Biblioteca")
+        self.btnNavMain = QPushButton("🎡 Roleta & Sorteio")
         self.btnNavMain.setProperty("class", "NavBtn")
         self.btnNavMain.setCheckable(True)
         self.btnNavMain.setChecked(True)
         self.btnNavMain.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnNavMain.clicked.connect(lambda: self.switchView(0))
+
+        self.btnNavLibrary = QPushButton("📚 Biblioteca")
+        self.btnNavLibrary.setProperty("class", "NavBtn")
+        self.btnNavLibrary.setCheckable(True)
+        self.btnNavLibrary.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnNavLibrary.clicked.connect(lambda: self.switchView(5))
 
         self.btnNavGotd = QPushButton("❄️ Jogo do Dia")
         self.btnNavGotd.setProperty("class", "NavBtn")
@@ -345,12 +357,14 @@ class GamingDashboard(QMainWindow):
 
         self.navGroup = QButtonGroup(self)
         self.navGroup.addButton(self.btnNavMain)
+        self.navGroup.addButton(self.btnNavLibrary)
         self.navGroup.addButton(self.btnNavGotd)
         self.navGroup.addButton(self.btnNavGoty)
         self.navGroup.addButton(self.btnNavChatChoice)
         self.navGroup.addButton(self.btnNavLiveHistory)
 
         navLayout.addWidget(self.btnNavMain)
+        navLayout.addWidget(self.btnNavLibrary)
         navLayout.addWidget(self.btnNavGotd)
         navLayout.addWidget(self.btnNavGoty)
         navLayout.addWidget(self.btnNavChatChoice)
@@ -389,6 +403,9 @@ class GamingDashboard(QMainWindow):
         elif index == 4:
             self.btnNavLiveHistory.setChecked(True)
             self.live_history_view.refreshLiveHistoryTable()
+        elif index == 5:
+            self.btnNavLibrary.setChecked(True)
+            self.refreshTable()
 
     # -------------------------------------------------------------
     # 3. View 0: Sorteador Geral & Explorador do Banco
@@ -433,21 +450,35 @@ class GamingDashboard(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(6)
 
-        # Modular Hero Card Widget
+        # Modular Hero Card Widget (Left: Winner Spotlight)
         self.hero_card = HeroCardWidget(self)
-        self.hero_card.setMinimumWidth(320)
-        self.hero_card.setMaximumWidth(450)
+        self.hero_card.setMinimumWidth(340)
+        self.hero_card.setMaximumWidth(460)
         splitter.addWidget(self.hero_card)
 
-        # Modular Database Browser Widget
-        self.database_browser = DatabaseBrowserWidget(self)
-        splitter.addWidget(self.database_browser)
+        # Centerpiece Wheel of Fortune Panel (Right/Center: Always visible on main screen)
+        self.wheel_panel = WheelPanelWidget(self.sampleWheelCandidates(), self)
+        self.wheel_panel.setMinimumWidth(460)
+        self.wheel_panel.winnerSelected.connect(self.updateHeroDisplay)
+        self.wheel_panel.refreshRequested.connect(self.refreshWheelCandidates)
+        splitter.addWidget(self.wheel_panel)
 
-        splitter.setSizes([380, 780])
+        splitter.setSizes([380, 820])
         splitter.setCollapsible(0, False)
         splitter.setCollapsible(1, False)
-        layout.addWidget(splitter)
+        layout.addWidget(splitter, 1)
         return widget
+
+    def sampleWheelCandidates(self, pool=None, count=12):
+        source = pool if pool else self.content
+        if not source:
+            return []
+        clean = [g[0] if isinstance(g, (tuple, list)) else g for g in source]
+        return random.sample(clean, min(count, len(clean)))
+
+    def refreshWheelCandidates(self, pool=None):
+        if hasattr(self, 'wheel_panel') and self.wheel_panel:
+            self.wheel_panel.set_candidates(self.sampleWheelCandidates(pool))
 
     def onApplyLiveTheme(self, mode):
         if not hasattr(self, 'hero_card'):
@@ -478,6 +509,7 @@ class GamingDashboard(QMainWindow):
             played_names = getPlayedGamesSet()
             zeros = [g for g in self.content if g not in played_names]
             if zeros:
+                self.refreshWheelCandidates(zeros)
                 sample_size = getattr(self.config, 'randomSampleSize', 25)
                 new_choice = chooseGame(zeros, sampleSize=sample_size)
                 if self.chkRoulette.isChecked():
@@ -489,6 +521,7 @@ class GamingDashboard(QMainWindow):
             return
 
         self.hero_card.onRerollHero()
+        self.refreshWheelCandidates()
 
     # -------------------------------------------------------------
     # State Coordination & Delegate Methods

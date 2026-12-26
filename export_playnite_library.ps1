@@ -106,6 +106,22 @@ function Do-Export {
             } catch {}
         }
 
+        $installDir = if ($g["InstallDirectory"]) { $g["InstallDirectory"].AsString } else { "" }
+        $romDir = ""
+        if (-not $installDir -and $g["Roms"] -and $g["Roms"].IsArray -and $g["Roms"].AsArray.Count -gt 0) {
+            try {
+                $firstRom = $g["Roms"].AsArray[0]["Path"].AsString
+                if ($firstRom) {
+                    $firstRom = $firstRom.Replace("{InstallDir}", $installDir)
+                    if (Test-Path $firstRom) {
+                        $romDir = if ((Get-Item $firstRom).PSIsContainer) { $firstRom } else { Split-Path -Parent $firstRom }
+                    } else {
+                        $romDir = Split-Path -Parent $firstRom
+                    }
+                }
+            } catch {}
+        }
+
         $item = [PSCustomObject]@{
             Id = $g["_id"].AsString
             Name = $g["Name"].AsString
@@ -116,6 +132,8 @@ function Do-Export {
             PlayCount = if ($g["PlayCount"]) { $g["PlayCount"].AsInt32 } else { 0 }
             CoverImage = if ($g["CoverImage"]) { $g["CoverImage"].AsString } else { "" }
             Icon = if ($g["Icon"]) { $g["Icon"].AsString } else { "" }
+            InstallDirectory = $installDir
+            RomDir = $romDir
         }
         $exportList.Add($item)
     }

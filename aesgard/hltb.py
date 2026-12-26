@@ -227,6 +227,7 @@ def preload_hltb_cache(force: bool = False):
 
 
 _RE_BRACKETS = re.compile(r'\[.*?\]|\(.*?\)')
+_RE_TRADEMARKS = re.compile(r'[™®©]')
 _SUFFIXES_LIST = [
     "Windows Edition", "Definitive Edition", "GOTY Edition", "Game of the Year Edition",
     "Remastered", "Remake", "HD Remaster", "Enhanced Edition", "Special Edition",
@@ -238,11 +239,12 @@ _RE_SPACES = re.compile(r'\s+')
 
 def clean_title_for_hltb(raw_title: str) -> str:
     """
-    Cleans raw game titles (removes prefixes, version numbers, brackets, editions).
+    Cleans raw game titles (removes prefixes, version numbers, brackets, editions, symbols).
     Examples:
       - 'Castlevania - Dracula X' -> 'Castlevania: Dracula X'
       - 'playnite:Hocus Pocus:00054f73...' -> 'Hocus Pocus'
       - 'Super Mario 64 (USA)' -> 'Super Mario 64'
+      - 'Legacy of Kain™ Soul Reaver 1&2 Remastered' -> 'Legacy of Kain Soul Reaver 1&2'
     """
     if not raw_title:
         return ""
@@ -260,6 +262,9 @@ def clean_title_for_hltb(raw_title: str) -> str:
         from aesgard.ui import formatDisplayName
         title = formatDisplayName(title).replace("[eXoDOS]", "").strip()
 
+    # Remove trademark/copyright symbols
+    title = _RE_TRADEMARKS.sub('', title)
+
     # Remove brackets and parentheses content like (USA), [En], (v1.1)
     title = _RE_BRACKETS.sub('', title)
     
@@ -268,7 +273,7 @@ def clean_title_for_hltb(raw_title: str) -> str:
 
     # Normalize punctuation
     title = title.replace(" - ", ": ")
-    title = _RE_SPACES.sub(' ', title).strip()
+    title = _RE_SPACES.sub(' ', title).strip(" :-")
     return title
 
 
@@ -310,82 +315,100 @@ def get_all_cached_durations() -> Dict[str, float]:
     return {k: v.get("main_story", 0.0) for k, v in _HLTB_MEMORY_CACHE.items()}
 
 
-def fetch_hltb_data(title: str, timeout: float = 5.0) -> Optional[Dict]:
+def fetch_hltb_data(title: str, timeout: float = 4.0) -> Dict:
     """
-    Queries HowLongToBeat and caches the result locally in SQLite and memory.
-    Strictly times out in `timeout` seconds to prevent thread starvation.
-    Always records negative or failed matches in memory cache to avoid hammering HLTB.
-    Returns dict: {'game_name': str, 'main_story': float, 'main_extra': float, 'completionist': float, 'url': str}
+    Queries HowLongToBeat once and caches the result locally in memory (and SQLite on definitive match/miss).
+    Uses a daemon thread with Event.wait(timeout) so a hung HTTP request (howlongtobeatpy uses timeout=60)
+    NEVER blocks the caller beyond `timeout` seconds.
+    Returns dict: {'game_name': str, 'main_story': float, 'main_extra': float, 'completionist': float, 'url': str, 'not_found': bool}
     """
+    import threading
+
     cached = get_cached_hltb(title)
     if cached is not None:
         return cached
 
     clean = clean_title_for_hltb(title)
     if not clean or len(clean) < 2:
-        return None
+        return {
+            "game_name": clean,
+            "main_story": 0.0,
+            "main_extra": 0.0,
+            "completionist": 0.0,
+            "url": "",
+            "not_found": True
+        }
 
-    def _execute_search():
-        from howlongtobeatpy import HowLongToBeat
-        hltb = HowLongToBeat()
-        results = hltb.search(clean)
-        if not results and ":" in clean:
-            results = hltb.search(clean.split(":")[0].strip())
-        return results
+    done = threading.Event()
+    outcome = {"results": None, "error": None}
 
-    try:
-        import concurrent.futures
-        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(_execute_search)
-            results = future.result(timeout=timeout)
-
-        if results:
-            best = results[0]
-            data = {
-                "game_name": getattr(best, 'game_name', clean),
-                "main_story": float(getattr(best, 'main_story', 0.0) or 0.0),
-                "main_extra": float(getattr(best, 'main_extra', 0.0) or 0.0),
-                "completionist": float(getattr(best, 'completionist', 0.0) or 0.0),
-                "url": getattr(best, 'game_web_link', '') or ''
-            }
-        else:
-            # Cache negative result (0.0) to avoid hammering HLTB repeatedly
-            data = {
-                "game_name": clean,
-                "main_story": 0.0,
-                "main_extra": 0.0,
-                "completionist": 0.0,
-                "url": ""
-            }
-
-        # Save to SQLite cache
+    def _worker():
         try:
-            db_path = _get_db_path()
-            conn = sqlite3.connect(db_path)
-            cur = conn.cursor()
-            cur.execute("""
-                INSERT OR REPLACE INTO HltbCache (clean_title, game_name, main_story, main_extra, completionist, hltb_url, fetched_at)
-                VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            """, (clean.lower(), data["game_name"], data["main_story"], data["main_extra"], data["completionist"], data["url"]))
-            conn.commit()
-            conn.close()
-        except Exception as dbe:
-            logger.debug(f"DB cache error for {clean}: {dbe}")
+            from howlongtobeatpy import HowLongToBeat
+            hltb = HowLongToBeat(input_minimum_similarity=0.4)
+            outcome["results"] = hltb.search(clean, similarity_case_sensitive=False)
+        except Exception as exc:
+            outcome["error"] = exc
+        finally:
+            done.set()
 
-        # Update in-memory cache
-        _HLTB_MEMORY_CACHE[clean.lower()] = data
-        return data
+    worker = threading.Thread(target=_worker, daemon=True)
+    worker.start()
 
-    except concurrent.futures.TimeoutError:
+    finished = done.wait(timeout=timeout)
+    not_found_data = {
+        "game_name": clean,
+        "main_story": 0.0,
+        "main_extra": 0.0,
+        "completionist": 0.0,
+        "url": "",
+        "not_found": True
+    }
+
+    if not finished:
         logger.warning(f"HLTB query timed out after {timeout}s for '{clean}'")
-        fallback_data = {"game_name": clean, "main_story": 0.0, "main_extra": 0.0, "completionist": 0.0, "url": ""}
-        _HLTB_MEMORY_CACHE[clean.lower()] = fallback_data
-        return fallback_data
-    except Exception as e:
-        logger.warning(f"Error fetching HLTB data for '{clean}': {e}")
-        fallback_data = {"game_name": clean, "main_story": 0.0, "main_extra": 0.0, "completionist": 0.0, "url": ""}
-        _HLTB_MEMORY_CACHE[clean.lower()] = fallback_data
-        return fallback_data
+        _HLTB_MEMORY_CACHE[clean.lower()] = not_found_data
+        return not_found_data
+
+    if outcome["error"] is not None:
+        logger.warning(f"Error fetching HLTB data for '{clean}': {outcome['error']}")
+        _HLTB_MEMORY_CACHE[clean.lower()] = not_found_data
+        return not_found_data
+
+    results = outcome["results"]
+    if results:
+        best = results[0]
+        ms = float(getattr(best, 'main_story', 0.0) or 0.0)
+        me = float(getattr(best, 'main_extra', 0.0) or 0.0)
+        comp = float(getattr(best, 'completionist', 0.0) or 0.0)
+        data = {
+            "game_name": getattr(best, 'game_name', clean),
+            "main_story": ms,
+            "main_extra": me,
+            "completionist": comp,
+            "url": getattr(best, 'game_web_link', '') or '',
+            "not_found": (ms <= 0 and me <= 0 and comp <= 0)
+        }
+    else:
+        data = not_found_data
+
+    # Save definitive search result (match or clean miss) to SQLite cache
+    try:
+        db_path = _get_db_path()
+        conn = sqlite3.connect(db_path)
+        cur = conn.cursor()
+        cur.execute("""
+            INSERT OR REPLACE INTO HltbCache (clean_title, game_name, main_story, main_extra, completionist, hltb_url, fetched_at)
+            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        """, (clean.lower(), data["game_name"], data["main_story"], data["main_extra"], data["completionist"], data["url"]))
+        conn.commit()
+        conn.close()
+    except Exception as dbe:
+        logger.debug(f"DB cache error for {clean}: {dbe}")
+
+    # Update in-memory cache
+    _HLTB_MEMORY_CACHE[clean.lower()] = data
+    return data
 
 
 def format_hltb_duration(hours: float) -> str:
