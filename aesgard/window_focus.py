@@ -100,10 +100,13 @@ def bring_new_game_window_to_front(
     before_hwnds: Optional[Set[int]] = None,
     timeout_seconds: float = 20.0,
     poll_interval: float = 0.8,
+    return_to_hwnd: Optional[int] = None,
 ) -> Optional[threading.Thread]:
     """
     Starts a daemon thread that polls up to `timeout_seconds` for a newly opened
     window after game launch, bringing it gently to the foreground if found.
+    If `return_to_hwnd` is provided, also waits gently for that game window to close
+    and brings the app window back to the foreground to avoid exposing the desktop.
     Returns None immediately if disabled (timeout <= 0) or on non-Windows OS.
     """
     if os.name != "nt":
@@ -122,6 +125,7 @@ def bring_new_game_window_to_front(
     def _watcher():
         deadline = time.monotonic() + timeout
         logger.info(f"[FOCUS] Watching up to {timeout:.0f}s for window of '{game_title}'...")
+        chosen = None
         try:
             while time.monotonic() < deadline:
                 time.sleep(poll_interval)
@@ -131,7 +135,6 @@ def bring_new_game_window_to_front(
                     continue
 
                 # Prefer a window whose title contains the game hint
-                chosen = None
                 if clean_hint:
                     tokens = [t for t in clean_hint.replace(":", " ").replace("-", " ").split() if len(t) >= 3]
                     for hwnd in new_hwnds:
@@ -145,8 +148,19 @@ def bring_new_game_window_to_front(
                 wtitle = _get_window_title(chosen)
                 ok = _bring_to_front_gentle(chosen)
                 logger.info(f"[FOCUS] Detected new window '{wtitle}' (hwnd={chosen}), SetForegroundWindow={ok}.")
+                break
+            else:
+                logger.info(f"[FOCUS] Timeout ({timeout:.0f}s) reached for '{game_title}'; stopping watcher cleanly.")
                 return
-            logger.info(f"[FOCUS] Timeout ({timeout:.0f}s) reached for '{game_title}'; stopping watcher cleanly.")
+
+            # Wait gently for the game window to close, then restore focus to the app
+            if chosen and return_to_hwnd:
+                user32 = ctypes.windll.user32
+                while user32.IsWindow(chosen) and user32.IsWindowVisible(chosen):
+                    time.sleep(1.5)
+                if user32.IsWindow(return_to_hwnd):
+                    restored = _bring_to_front_gentle(return_to_hwnd)
+                    logger.info(f"[FOCUS] Game window closed; returned focus to app (ok={restored}).")
         except Exception as exc:
             logger.warning(f"[FOCUS] Watcher stopped safely after error for '{game_title}': {exc}")
 

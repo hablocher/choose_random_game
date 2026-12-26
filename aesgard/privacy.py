@@ -20,6 +20,7 @@ _RE_ONEDRIVE = re.compile(r'([A-Za-z]:[\\/]+OneDrive[^\\/\s\'":;]*)', re.IGNOREC
 _RE_EMAIL = re.compile(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b')
 _RE_IPV4 = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
 _RE_TOKEN = re.compile(r'(?i)(oauth:|bearer\s+|token["\']?\s*[:=]\s*["\']?|password["\']?\s*[:=]\s*["\']?)([^\s"\',;]+)')
+_RE_QUERY_SECRET = re.compile(r'([?&](?:api_?key|access_?token|token|auth|code|sig|signature|key|secret)=)([^&\s"\']+)', re.IGNORECASE)
 _RE_ABS_WIN_PATH = re.compile(r'\b[A-Za-z]:[\\/][^\s\'"]+')
 
 
@@ -30,6 +31,8 @@ def _get_machine_identifiers() -> Tuple[str, ...]:
         os.environ.get("COMPUTERNAME", ""),
         os.environ.get("USERDOMAIN", ""),
         os.environ.get("USER", ""),
+        os.path.basename((os.environ.get("USERPROFILE", "") or "").rstrip("/\\")),
+        os.path.basename((os.environ.get("HOMEPATH", "") or "").rstrip("/\\")),
     ):
         cleaned = (val or "").strip()
         if len(cleaned) >= 3:
@@ -62,8 +65,9 @@ def redact_sensitive_text(text: str, redact_paths: bool = False) -> str:
         return ""
     out = str(text)
 
-    # 1. Secrets / OAuth tokens / passwords
+    # 1. Secrets / OAuth tokens / passwords / query secrets
     out = _RE_TOKEN.sub(r'\1[REDIGIDO]', out)
+    out = _RE_QUERY_SECRET.sub(r'\1[REDIGIDO]', out)
 
     # 2. Emails
     out = _RE_EMAIL.sub('[EMAIL]', out)
@@ -101,12 +105,19 @@ def safe_display_filename(path: str) -> str:
 
 def is_obs_running() -> bool:
     """
-    Returns True if OBS Studio (obs64.exe / obs32.exe / obs.exe) is currently running on Windows.
+    Returns True if OBS Studio or Streamlabs Desktop is currently running on Windows.
     Uses a fast read-only tasklist query with no extra dependencies.
     """
     if os.name != "nt":
         return False
-    obs_names = ("obs64.exe", "obs32.exe", "obs.exe")
+    obs_names = (
+        "obs64.exe",
+        "obs32.exe",
+        "obs.exe",
+        "streamlabs obs.exe",
+        "streamlabs desktop.exe",
+        "obs-studio-hook.exe",
+    )
     try:
         res = subprocess.run(
             ["tasklist", "/NH", "/FO", "CSV"],
@@ -122,3 +133,27 @@ def is_obs_running() -> bool:
     except Exception as exc:
         logger.debug(f"Could not check OBS process status: {exc}")
     return False
+
+
+_WDA_EXCLUDEFROMCAPTURE = 0x00000011
+
+
+def exclude_window_from_capture(widget) -> bool:
+    """
+    Asks Windows 10/11 DWM to exclude a window from screen capture / OBS.
+    Fails silently and returns False on unsupported OS versions.
+    """
+    if os.name != "nt" or widget is None:
+        return False
+    try:
+        import ctypes
+        hwnd = int(widget.winId())
+        if not hwnd:
+            return False
+        ok = bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, _WDA_EXCLUDEFROMCAPTURE))
+        if ok:
+            logger.debug("[PRIVACY] Applied WDA_EXCLUDEFROMCAPTURE to sensitive window.")
+        return ok
+    except Exception as exc:
+        logger.debug(f"[PRIVACY] Could not apply capture exclusion: {exc}")
+        return False

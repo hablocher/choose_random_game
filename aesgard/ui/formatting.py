@@ -73,12 +73,24 @@ def formatDisplayName(rawName) -> str:
             return parts[1]
     elif name.startswith("exodos:"):
         path = name[len("exodos:"):]
+        # 1. Prefer official LaunchBox MS-DOS.xml title (clean, accurate, avoids 'run.bat' / short 8.3 names)
+        try:
+            from aesgard.launchbox import getLaunchBoxGameMeta
+            from aesgard.gameutil import __CONFIG__
+            meta = getLaunchBoxGameMeta(name, __CONFIG__)
+            if meta and meta.get("title"):
+                return meta["title"]
+        except Exception:
+            pass
+        # 2. Fallback to descriptive .bat launcher name (skipping generic run.bat, setup.bat, etc.)
         try:
             from aesgard.gameutil import geteXoDOSGameDetails
             _, title = geteXoDOSGameDetails(path)
-            return title
+            if title:
+                return title
         except Exception:
-            return os.path.basename(path.rstrip('/\\'))
+            pass
+        return os.path.basename(path.rstrip('/\\'))
     elif name.startswith("link::"):
         clean = name[len("link::"):]
         basename = os.path.basename(clean)

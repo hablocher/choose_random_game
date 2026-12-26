@@ -571,6 +571,18 @@ class ConfigDialog(QDialog):
         self.chkEffPawTrail = QCheckBox("🐾 Trilha de Pegadas de Lobo (opcional)")
         for cb in (self.chkEffShimmer, self.chkEffParticles, self.chkEffPulseRing, self.chkEffPawTrail):
             efLayout.addWidget(cb)
+
+        wolfDetailRow = QHBoxLayout()
+        wolfDetailRow.addWidget(QLabel("🐺 Nível de detalhe do Lobo 3D:"))
+        self.cmbWolfDetail = QComboBox()
+        self.cmbWolfDetail.addItems([
+            "1 — Baixo (Low-Poly clássico)",
+            "2 — Médio (Detalhado • Padrão)",
+            "3 — Alto (Ultra • mais polígonos)",
+        ])
+        self.cmbWolfDetail.setMinimumHeight(32)
+        wolfDetailRow.addWidget(self.cmbWolfDetail, 1)
+        efLayout.addLayout(wolfDetailRow)
         layout.addWidget(grpEffects)
 
         grpDisplay = QGroupBox("🖥️ Janela e Exibição")
@@ -832,6 +844,24 @@ class ConfigDialog(QDialog):
         exoMetaRow.addStretch()
         retroLayout.addLayout(exoMetaRow)
 
+        self.chkLaunchboxCovers = QCheckBox("Usar capas do LaunchBox / eXoDOS (Images\\MS-DOS + LaunchBox.Metadata.db)")
+        retroLayout.addWidget(self.chkLaunchboxCovers)
+
+        lbRow = QHBoxLayout()
+        lbRow.addWidget(QLabel("Pasta raiz LaunchBox (opcional):"))
+        self.txtLaunchboxRoot = QLineEdit()
+        self.txtLaunchboxRoot.setPlaceholderText("Auto-detectado a partir da pasta do eXoDOS")
+        self.txtLaunchboxRoot.setMinimumHeight(32)
+        lbRow.addWidget(self.txtLaunchboxRoot, 1)
+        self.btnBrowseLaunchbox = QPushButton("📁 Procurar...")
+        self.btnBrowseLaunchbox.setProperty("class", "SecondaryBtn")
+        self.btnBrowseLaunchbox.setFixedWidth(120)
+        self.btnBrowseLaunchbox.setMinimumHeight(34)
+        self.btnBrowseLaunchbox.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnBrowseLaunchbox.clicked.connect(self.onBrowseLaunchbox)
+        lbRow.addWidget(self.btnBrowseLaunchbox)
+        retroLayout.addLayout(lbRow)
+
         layout.addWidget(grpRetro)
 
         grpDesktop = QGroupBox("🔗 Atalhos & Desktop")
@@ -1079,6 +1109,14 @@ class ConfigDialog(QDialog):
     # -------------------------------------------------------------
     # Logic: Load & Save
     # -------------------------------------------------------------
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            from aesgard.privacy import exclude_window_from_capture
+            exclude_window_from_capture(self)
+        except Exception:
+            pass
+
     def exec(self):
         from aesgard.privacy import is_obs_running
         if is_obs_running():
@@ -1111,6 +1149,8 @@ class ConfigDialog(QDialog):
         self.chkEffParticles.setChecked(getattr(cfg, 'heroEffectParticles', True))
         self.chkEffPulseRing.setChecked(getattr(cfg, 'heroEffectPulseRing', True))
         self.chkEffPawTrail.setChecked(getattr(cfg, 'heroEffectPawTrail', False))
+        w_detail = max(1, min(3, int(getattr(cfg, 'wolf3dDetail', 2))))
+        self.cmbWolfDetail.setCurrentIndex(w_detail - 1)
         self.chkStartFullscreen.setChecked(getattr(cfg, 'uiStartFullscreen', True))
         self.spinCoverWidth.setValue(getattr(cfg, 'uiCoverWidth', 160))
         self.spinCoverHeight.setValue(getattr(cfg, 'uiCoverHeight', 160))
@@ -1144,6 +1184,8 @@ class ConfigDialog(QDialog):
         self.txtExodosPath.setText(getattr(cfg, 'EXODOSLocation', ''))
         self.chkExodosOnlyInstalled.setChecked(getattr(cfg, 'EXODOSOnlyInstalled', True))
         self.txtExodosMetaFolder.setText(getattr(cfg, 'EXODOSMetadataFolder', '!dos'))
+        self.chkLaunchboxCovers.setChecked(getattr(cfg, 'launchboxCoversEnabled', True))
+        self.txtLaunchboxRoot.setText(getattr(cfg, 'launchboxRoot', ''))
         self.chkIncludeDesktop.setChecked(getattr(cfg, 'includeDesktop', True))
         self.chkGamepadAuto.setChecked(getattr(cfg, 'gamepadAutoEnable', True))
         self.spinGamepadDeadzone.setValue(getattr(cfg, 'gamepadDeadzone', 0.35))
@@ -1180,6 +1222,7 @@ class ConfigDialog(QDialog):
                 "heroEffectParticles": str(self.chkEffParticles.isChecked()),
                 "heroEffectPulseRing": str(self.chkEffPulseRing.isChecked()),
                 "heroEffectPawTrail": str(self.chkEffPawTrail.isChecked()),
+                "wolf3dDetail": str(self.cmbWolfDetail.currentIndex() + 1),
             },
             "STREAMER": {
                 "youtubeMainChannel": self.txtYtMain.text().strip(),
@@ -1213,6 +1256,8 @@ class ConfigDialog(QDialog):
                 "EXODOSLocation": self.txtExodosPath.text().strip(),
                 "onlyInstalled": str(self.chkExodosOnlyInstalled.isChecked()),
                 "metadataFolder": self.txtExodosMetaFolder.text().strip() or "!dos",
+                "launchboxCoversEnabled": str(self.chkLaunchboxCovers.isChecked()),
+                "launchboxRoot": self.txtLaunchboxRoot.text().strip(),
             },
             "CONFIG": {
                 "randomSampleSize": str(self.spinSampleSize.value()),
@@ -1231,6 +1276,16 @@ class ConfigDialog(QDialog):
 
         success = self.config.save_all_settings(settings)
         if success:
+            try:
+                from aesgard.wheel_dialog import set_wolf_3d_detail
+                set_wolf_3d_detail(self.cmbWolfDetail.currentIndex() + 1)
+            except Exception:
+                pass
+            try:
+                from aesgard.launchbox import clearLaunchBoxCache
+                clearLaunchBoxCache()
+            except Exception:
+                pass
             # Apply to sound manager
             sm = get_sound_manager()
             sm.set_theme_mode(self.chkThemeSounds.isChecked())
@@ -1459,6 +1514,12 @@ class ConfigDialog(QDialog):
         folder = QFileDialog.getExistingDirectory(self, "Selecionar Pasta do eXoDOS")
         if folder:
             self.txtExodosPath.setText(folder)
+
+    def onBrowseLaunchbox(self):
+        get_sound_manager().play("click")
+        folder = QFileDialog.getExistingDirectory(self, "Selecionar Pasta Raiz do LaunchBox")
+        if folder:
+            self.txtLaunchboxRoot.setText(folder)
 
     # -------------------------------------------------------------
     # Action Operations with Immediate Visual Click Feedback & Worker Threads

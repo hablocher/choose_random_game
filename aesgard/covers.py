@@ -338,13 +338,26 @@ def resolveGameCover(gameEntry: str,
             pass
 
     found_img: Optional[Image.Image] = None
+    is_exodos_entry = "exodos" in gameEntry.lower() or gameEntry.startswith("exodos:")
+    fetch_online = getattr(config, 'fetchOnlineCovers', True)
+
+    # 1.5. LaunchBox Integration for eXoDOS (local Images/MS-DOS/ + LaunchBox.Metadata.db fallback)
+    if not found_img and is_exodos_entry and getattr(config, 'launchboxCoversEnabled', True):
+        try:
+            from aesgard.launchbox import getLaunchBoxGameMeta, resolveLaunchBoxCover
+            lb_meta = getLaunchBoxGameMeta(gameEntry, config)
+            if lb_meta and lb_meta.get("title"):
+                clean_title = lb_meta["title"]
+            found_img = resolveLaunchBoxCover(gameEntry, config=config, fetchOnline=fetch_online)
+        except Exception as e:
+            logger.debug(f"LaunchBox cover resolution failed for '{gameEntry}': {e}")
 
     # 2. Playnite Database Lookup
     playnite_path = getattr(config, 'playnitePath', '')
     lib_files_dir = getattr(config, 'playniteLibraryFilesDir', 'library/files')
 
     # If it's a native Playnite entry
-    if gameEntry.startswith(PLAYNITE_PREFIX):
+    if not found_img and gameEntry.startswith(PLAYNITE_PREFIX):
         parts = gameEntry.split(":")
         game_id = parts[-1] if len(parts) >= 3 else ""
         if playnite_path and game_id:
@@ -370,7 +383,6 @@ def resolveGameCover(gameEntry: str,
                     pass
 
     # 3. GOG & Steam Official Databases (Catalog & Storefront APIs + Local Folders)
-    fetch_online = getattr(config, 'fetchOnlineCovers', True)
     gog_enabled = getattr(config, 'gogEnabled', True)
     steam_enabled = getattr(config, 'steamEnabled', True)
 

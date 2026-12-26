@@ -90,7 +90,7 @@ class LogConsoleDialog(QDialog):
         btnClear.clicked.connect(self.textEdit.clear)
         btnCopy = QPushButton("📋 Copiar Tudo")
         btnCopy.setObjectName("BtnSecondary")
-        btnCopy.clicked.connect(lambda: QApplication.clipboard().setText(self.textEdit.toPlainText()))
+        btnCopy.clicked.connect(lambda: QApplication.clipboard().setText(redact_sensitive_text(self.textEdit.toPlainText(), redact_paths=True)))
         btnClose = QPushButton("Fechar")
         btnClose.setObjectName("BtnSecondary")
         btnClose.clicked.connect(self.hide)
@@ -306,17 +306,49 @@ class GamingDashboard(QMainWindow):
         self.gotd_view.onRerollGotd(initial=True)
         self.goty_view.onRerollGoty(initial=True)
 
-        # Keyboard Shortcuts
+        # Apply saved 3D wolf detail level globally
+        try:
+            from aesgard.wheel_dialog import set_wolf_3d_detail
+            set_wolf_3d_detail(getattr(self.config, 'wolf3dDetail', 2))
+        except Exception:
+            pass
+
+        # Keyboard Shortcuts (configurable via [HOTKEYS] in .ini)
+        hk_spin = getattr(self.config, 'hotkeySpin', 'Space') or 'Space'
+        hk_full = getattr(self.config, 'hotkeyFullscreen', 'F11') or 'F11'
+        hk_curt = getattr(self.config, 'hotkeyCurtain', 'F10') or 'F10'
+        hk_soon = getattr(self.config, 'hotkeyStartingSoon', 'F9') or 'F9'
+
         self._scSearch = QShortcut(QKeySequence("Ctrl+F"), self)
         self._scSearch.activated.connect(self._focusLibrarySearch)
-        self._scSpin = QShortcut(QKeySequence("Space"), self)
+        self._scSpin = QShortcut(QKeySequence(hk_spin), self)
         self._scSpin.setContext(Qt.ShortcutContext.WindowShortcut)
         self._scSpin.activated.connect(self._onSpaceSpin)
-        self._scFullscreen = QShortcut(QKeySequence("F11"), self)
+        self._scFullscreen = QShortcut(QKeySequence(hk_full), self)
         self._scFullscreen.activated.connect(self._toggleFullscreen)
+        self._scStartingSoon = QShortcut(QKeySequence(hk_soon), self)
+        self._scStartingSoon.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._scStartingSoon.activated.connect(self.toggleStartingSoon)
+        self._scPrivacyCurtain = QShortcut(QKeySequence(hk_curt), self)
+        self._scPrivacyCurtain.setContext(Qt.ShortcutContext.WindowShortcut)
+        self._scPrivacyCurtain.activated.connect(self.togglePrivacyCurtain)
         self._scExit = QShortcut(QKeySequence("Escape"), self)
         self._scExit.setContext(Qt.ShortcutContext.WindowShortcut)
         self._scExit.activated.connect(self.onExitApp)
+
+        # Privacy Curtain (F10) & Starting Soon (F9) state
+        self._privacyCurtain = None
+        self._curtainPrevMuted = False
+        self._startingSoonOverlay = None
+        self._startingSoonRemaining = int(getattr(self.config, 'startingSoonMinutes', 5)) * 60
+        self._startingSoonTimer = None
+        self._marathonQueue = []
+        self._obsNotifiedDnd = False
+        self._obsTimer = QTimer(self)
+        self._obsTimer.setInterval(5000)
+        self._obsTimer.timeout.connect(self._updateLiveSafeBadge)
+        self._obsTimer.start()
+        self._updateLiveSafeBadge()
 
         self.centerOnScreen()
 
@@ -489,7 +521,7 @@ class GamingDashboard(QMainWindow):
             btnYtMain.setCursor(Qt.CursorShape.PointingHandCursor)
             btnYtMain.setToolTip(f"Canal Principal no YouTube:\n{mainHandle}\n{mainChannelUrl}")
             btnYtMain.setStyleSheet("color: #ff7675; border-color: #e11d48; font-weight: bold; font-size: 13px;")
-            btnYtMain.clicked.connect(lambda: webbrowser.open(mainChannelUrl))
+            btnYtMain.clicked.connect(lambda: self._openExternalUrlSafe(mainChannelUrl, "Canal Principal no YouTube"))
             toolLayout.addWidget(btnYtMain)
 
         if liveChannelUrl:
@@ -500,7 +532,7 @@ class GamingDashboard(QMainWindow):
             btnYtLive.setCursor(Qt.CursorShape.PointingHandCursor)
             btnYtLive.setToolTip(f"Canal de Lives no YouTube:\n{liveHandle}\n{liveChannelUrl}")
             btnYtLive.setStyleSheet("color: #a29bfe; border-color: #6366f1; font-weight: bold; font-size: 11px;")
-            btnYtLive.clicked.connect(lambda: webbrowser.open(liveChannelUrl))
+            btnYtLive.clicked.connect(lambda: self._openExternalUrlSafe(liveChannelUrl, "Canal de Lives no YouTube"))
             toolLayout.addWidget(btnYtLive)
 
         self.btnWebOverlay = QPushButton("📡 Overlay")
@@ -554,6 +586,29 @@ class GamingDashboard(QMainWindow):
         self.btnGamepad.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnGamepad.clicked.connect(self.onToggleGamepad)
         toolLayout.addWidget(self.btnGamepad)
+
+        self.btnPrivacyCurtain = QPushButton("🛡️")
+        self.btnPrivacyCurtain.setFixedSize(32, 28)
+        self.btnPrivacyCurtain.setObjectName("BtnSecondary")
+        self.btnPrivacyCurtain.setToolTip("Modo Cortina / Escudo de Privacidade (F10) — oculta a tela com 'Já Voltamos'")
+        self.btnPrivacyCurtain.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnPrivacyCurtain.clicked.connect(self.togglePrivacyCurtain)
+        toolLayout.addWidget(self.btnPrivacyCurtain)
+
+        self.lblLiveSafe = QLabel("LIVE SAFE")
+        self.lblLiveSafe.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.lblLiveSafe.setVisible(False)
+        self.lblLiveSafe.setStyleSheet(
+            "background-color: #7f1d1d; color: #fecaca; border: 1px solid #ef4444; "
+            "border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
+        )
+        self.lblLiveSafe.setToolTip(
+            "OBS/Streamlabs detectado — proteções de live ativas:\n"
+            "• ConfigDialog e Abrir Pasta bloqueados\n"
+            "• Caminhos e segredos redigidos no log e overlay\n"
+            "• Confirmação antes de abrir navegador externo"
+        )
+        toolLayout.addWidget(self.lblLiveSafe)
 
         self.btnExit = QPushButton("🚪 Sair")
         self.btnExit.setObjectName("BtnSecondary")
@@ -1032,10 +1087,132 @@ class GamingDashboard(QMainWindow):
                     logger.info("[GAMEPAD] Auto-enabled for retro DOSBox/eXoDOS game.")
             except Exception as exc:
                 logger.debug(f"[GAMEPAD] Auto-enable skipped: {exc}")
+        # Pause heavy background UI timers & show low-CPU 'Executing Game' overlay
+        self.enterGameRunningMode(gameEntry)
+
+    def enterGameRunningMode(self, gameEntry):
+        """Pauses app animations/timers to free CPU/GPU while a game is running and shows a lightweight overlay."""
+        state = {
+            "wheel_bg": False,
+            "wheel_spin": False,
+            "obs_timer": False,
+        }
+        try:
+            if hasattr(self, 'wheel_panel') and self.wheel_panel:
+                if hasattr(self.wheel_panel, '_bg_timer') and self.wheel_panel._bg_timer.isActive():
+                    state["wheel_bg"] = True
+                    self.wheel_panel._bg_timer.stop()
+                if hasattr(self.wheel_panel, '_music_player') and self.wheel_panel._music_player:
+                    try:
+                        self.wheel_panel._music_player.pause()
+                    except Exception:
+                        pass
+                w = getattr(self.wheel_panel, 'wheel', None)
+                if w and hasattr(w, '_timer') and w._timer.isActive():
+                    state["wheel_spin"] = True
+                    w._timer.stop()
+        except Exception:
+            pass
+        try:
+            if hasattr(self, 'hero_card') and self.hero_card:
+                if hasattr(self.hero_card, 'cubeSpinner') and self.hero_card.cubeSpinner:
+                    self.hero_card.cubeSpinner.stop()
+        except Exception:
+            pass
+        try:
+            if hasattr(self, '_curtainWolf') and self._curtainWolf:
+                self._curtainWolf.stop()
+            if hasattr(self, '_soonWolf') and self._soonWolf:
+                self._soonWolf.stop()
+            if hasattr(self, '_startingSoonTimer') and self._startingSoonTimer:
+                self._startingSoonTimer.stop()
+        except Exception:
+            pass
+        try:
+            if hasattr(self, '_obsTimer') and self._obsTimer and self._obsTimer.isActive():
+                state["obs_timer"] = True
+                self._obsTimer.stop()
+        except Exception:
+            pass
+        self._pausedTimersState = state
+
+        display_name = formatDisplayName(gameEntry) if gameEntry else "Jogo"
+        if getattr(self, '_playingOverlay', None) is None:
+            ov = QFrame(self)
+            ov.setObjectName("GameRunningOverlay")
+            ov.setStyleSheet(
+                "QFrame#GameRunningOverlay { background-color: #050a12; border: 2px solid #10b981; }"
+            )
+            ol = QVBoxLayout(ov)
+            ol.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ol.setSpacing(14)
+
+            lbl_icon = QLabel("🎮")
+            lbl_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_icon.setStyleSheet("font-size: 64px; border: none; background: transparent;")
+
+            lbl_kicker = QLabel("EXECUTANDO JOGO")
+            lbl_kicker.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_kicker.setStyleSheet("font-size: 16px; font-weight: bold; color: #34d399; letter-spacing: 3px; border: none; background: transparent;")
+
+            self._lblPlayingGameName = QLabel(display_name)
+            self._lblPlayingGameName.setWordWrap(True)
+            self._lblPlayingGameName.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._lblPlayingGameName.setStyleSheet("font-size: 36px; font-weight: bold; color: #f0f9ff; border: none; background: transparent; padding: 0 32px;")
+
+            lbl_hint = QLabel("Recursos e animações do app foram pausados para máximo desempenho durante o jogo.")
+            lbl_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_hint.setStyleSheet("font-size: 13px; color: #94a3b8; border: none; background: transparent;")
+
+            btn_return = QPushButton("▶ Retornar ao App")
+            btn_return.setObjectName("BtnConfig")
+            btn_return.setFixedWidth(250)
+            btn_return.setFixedHeight(46)
+            btn_return.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_return.clicked.connect(self.resumeFromGame)
+
+            ol.addWidget(lbl_icon)
+            ol.addWidget(lbl_kicker)
+            ol.addWidget(self._lblPlayingGameName)
+            ol.addWidget(lbl_hint)
+            ol.addSpacing(14)
+            ol.addWidget(btn_return, alignment=Qt.AlignmentFlag.AlignCenter)
+            self._playingOverlay = ov
+        else:
+            self._lblPlayingGameName.setText(display_name)
+
+        self._playingOverlay.setGeometry(0, 0, self.width(), self.height())
+        self._playingOverlay.raise_()
+        self._playingOverlay.show()
+        logger.info(f"[PERF] Entered low-CPU game mode for '{display_name}' (paused={state}).")
+
+    def resumeFromGame(self):
+        """Hides the 'Executing Game' overlay and resumes all previously paused app timers."""
+        if getattr(self, '_playingOverlay', None) is not None:
+            self._playingOverlay.hide()
+        state = getattr(self, '_pausedTimersState', {}) or {}
+        try:
+            if state.get("wheel_bg") and hasattr(self, 'wheel_panel') and self.wheel_panel:
+                if not getattr(self.wheel_panel, '_bg_paused', False):
+                    self.wheel_panel._bg_timer.start()
+            if state.get("wheel_spin") and hasattr(self, 'wheel_panel') and self.wheel_panel:
+                w = getattr(self.wheel_panel, 'wheel', None)
+                if w and getattr(w, 'is_spinning', False):
+                    w._timer.start()
+        except Exception:
+            pass
+        try:
+            if state.get("obs_timer") and hasattr(self, '_obsTimer') and self._obsTimer:
+                self._obsTimer.start()
+        except Exception:
+            pass
+        self._pausedTimersState = {}
+        logger.info("[PERF] Resumed app animations and timers after returning from game.")
 
     def onStopGameplaySession(self):
         if hasattr(self, 'session_bar'):
             self.session_bar.onStopGameplaySession()
+        self.resumeFromGame()
 
     def onToggleGamepad(self):
         try:
@@ -1079,7 +1256,282 @@ class GamingDashboard(QMainWindow):
 
     def onOpenWebOverlay(self):
         get_sound_manager().play("click")
-        webbrowser.open("http://localhost:8089/overlay")
+        self._openExternalUrlSafe("http://localhost:8089/overlay", "Overlay Web (OBS)")
+
+    def _openExternalUrlSafe(self, url: str, label: str = "Navegador"):
+        """Confirms before opening an external browser while OBS is running."""
+        if is_obs_running():
+            reply = QMessageBox.question(
+                self,
+                "🛡️ Abrir Navegador Durante a Live?",
+                f"<b>O OBS Studio está em execução!</b><br><br>"
+                f"Abrir <b>{label}</b> trará o navegador para frente e pode expor "
+                f"abas pessoais, favoritos ou contas logadas.<br><br>"
+                f"Deseja continuar mesmo assim?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
+        webbrowser.open(url)
+
+    def _updateLiveSafeBadge(self):
+        try:
+            obs = is_obs_running()
+            if hasattr(self, 'lblLiveSafe') and self.lblLiveSafe:
+                self.lblLiveSafe.setVisible(obs)
+                self.lblLiveSafe.setText("🔴 LIVE SAFE" if obs else "")
+            if obs and not self._obsNotifiedDnd:
+                self._obsNotifiedDnd = True
+                logger.info(
+                    "[PRIVACY] OBS/Streamlabs detectado — Modo LIVE SAFE ativo. "
+                    "Dica: ative 'Não Perturbe' no Windows para bloquear notificações durante a live."
+                )
+        except Exception:
+            pass
+
+    def togglePrivacyCurtain(self):
+        """Toggles a full-window 'Já Voltamos' privacy shield (F10 panic key) with 3D spinning wolf."""
+        sm = get_sound_manager()
+        if self._privacyCurtain is not None and self._privacyCurtain.isVisible():
+            self._privacyCurtain.hide()
+            if hasattr(self, '_curtainWolf') and self._curtainWolf:
+                self._curtainWolf.stop()
+            sm.set_mute(self._curtainPrevMuted)
+            logger.info("[PRIVACY] Privacy curtain hidden (F10).")
+            return
+
+        if self._privacyCurtain is None:
+            from aesgard.wheel_dialog import draw_3d_wolf
+            from PyQt6.QtGui import QPainter
+            import math as _math
+
+            class _CurtainWolfWidget(QWidget):
+                def __init__(self, parent=None):
+                    super().__init__(parent)
+                    self.setFixedSize(260, 260)
+                    self._angle = 0.0
+                    self._timer = QTimer(self)
+                    self._timer.setInterval(33)  # ~30 FPS
+                    self._timer.timeout.connect(self._tick)
+
+                def start(self):
+                    if not self._timer.isActive():
+                        self._timer.start()
+
+                def stop(self):
+                    self._timer.stop()
+
+                def _tick(self):
+                    self._angle = (self._angle + 0.045) % (2.0 * _math.pi)
+                    self.update()
+
+                def paintEvent(self, event):
+                    p = QPainter(self)
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    draw_3d_wolf(p, self.width() / 2.0, self.height() / 2.0 + 10.0, 92.0, self._angle)
+                    p.end()
+
+            curtain = QFrame(self)
+            curtain.setObjectName("PrivacyCurtain")
+            curtain.setStyleSheet(
+                "QFrame#PrivacyCurtain { background-color: #050a12; border: 2px solid #38bdf8; }"
+            )
+            cl = QVBoxLayout(curtain)
+            cl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            cl.setSpacing(14)
+
+            self._curtainWolf = _CurtainWolfWidget(curtain)
+            lbl_title = QLabel("JÁ VOLTAMOS")
+            lbl_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_title.setStyleSheet("font-size: 44px; font-weight: bold; color: #f0f9ff; letter-spacing: 4px; background: transparent; border: none;")
+            lbl_sub = QLabel("CANINO GAMING  •  Pressione F10 ou clique para retomar")
+            lbl_sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_sub.setStyleSheet("font-size: 16px; color: #7dd3fc; background: transparent; border: none;")
+            btn_resume = QPushButton("▶ Retomar Transmissão")
+            btn_resume.setObjectName("BtnConfig")
+            btn_resume.setFixedWidth(240)
+            btn_resume.setFixedHeight(44)
+            btn_resume.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_resume.clicked.connect(self.togglePrivacyCurtain)
+
+            cl.addWidget(self._curtainWolf, alignment=Qt.AlignmentFlag.AlignCenter)
+            cl.addWidget(lbl_title)
+            cl.addWidget(lbl_sub)
+            cl.addSpacing(12)
+            cl.addWidget(btn_resume, alignment=Qt.AlignmentFlag.AlignCenter)
+            self._privacyCurtain = curtain
+
+        self._curtainPrevMuted = sm.is_muted()
+        sm.set_mute(True)
+        self._privacyCurtain.setGeometry(0, 0, self.width(), self.height())
+        self._privacyCurtain.raise_()
+        self._privacyCurtain.show()
+        if hasattr(self, '_curtainWolf') and self._curtainWolf:
+            self._curtainWolf.start()
+        logger.info("[PRIVACY] Privacy curtain activated (F10) — screen covered & SFX muted.")
+
+    def _openNightChallenge(self):
+        from aesgard.live_features import NightChallengeDialog
+        NightChallengeDialog(self).exec()
+
+    def _launchWheelPoll(self):
+        from aesgard.live_features import launch_poll_from_candidates
+        cands = getattr(self.wheel_panel, 'candidates', []) if hasattr(self, 'wheel_panel') else self.content
+        opts = launch_poll_from_candidates(cands)
+        if opts:
+            names = "\n• ".join(o["title"] for o in opts)
+            QMessageBox.information(
+                self,
+                "📊 Enquete Lançada",
+                f"Enquete enviada para o overlay do OBS!\n\nOpções:\n• {names}\n\nURL: http://localhost:8089/overlay/poll"
+            )
+        else:
+            QMessageBox.warning(self, "Enquete", "Nenhum jogo disponível para montar a enquete.")
+
+    def _openMarathonQueue(self):
+        from aesgard.live_features import MarathonQueueDialog
+        MarathonQueueDialog(self, self._marathonQueue, self).exec()
+
+    def _openHuntDiary(self):
+        from aesgard.live_features import HuntDiaryDialog
+        target = getattr(self, 'lastDrawnGame', None) or self.currentChoice
+        if not target:
+            QMessageBox.information(self, "Diário", "Nenhum jogo selecionado no momento.")
+            return
+        HuntDiaryDialog(target, self).exec()
+
+    def _openPreLiveCheck(self):
+        from aesgard.live_features import PreLiveCheckDialog
+        PreLiveCheckDialog(self.config, self).exec()
+
+    def _reloadCurrentCover(self):
+        from aesgard.live_features import reload_game_cover
+        target = getattr(self, 'lastDrawnGame', None) or self.currentChoice
+        if not target:
+            return
+        ok = reload_game_cover(target, self.config)
+        if ok:
+            if hasattr(self, 'hero_card') and target == self.currentChoice:
+                self.hero_card.updateHeroDisplay(target)
+            QMessageBox.information(self, "Recarregar Capa", f"Capa de '{formatDisplayName(target)}' atualizada com sucesso!")
+        else:
+            QMessageBox.warning(self, "Recarregar Capa", "Não foi possível recarregar a capa deste jogo.")
+
+    def _openCurrentManual(self):
+        from aesgard.live_features import find_exodos_manual
+        target = getattr(self, 'lastDrawnGame', None) or self.currentChoice
+        if not target:
+            return
+        manual_path = find_exodos_manual(target, self.config)
+        if not manual_path:
+            QMessageBox.information(self, "Manual", f"Nenhum manual encontrado para '{formatDisplayName(target)}'.")
+            return
+        try:
+            os.startfile(manual_path)
+            logger.info(f"[MANUAL] Opened manual for '{formatDisplayName(target)}'.")
+        except Exception as exc:
+            safe_err = redact_sensitive_text(str(exc), redact_paths=True)
+            QMessageBox.warning(self, "Manual", f"Erro ao abrir o manual:\n{safe_err}")
+
+    def toggleStartingSoon(self):
+        """Toggles the 'INICIANDO EM BREVE' (F9) screen with rotating 3D wolf and countdown timer."""
+        if self._startingSoonOverlay is not None and self._startingSoonOverlay.isVisible():
+            self._startingSoonOverlay.hide()
+            if self._startingSoonTimer:
+                self._startingSoonTimer.stop()
+            if hasattr(self, '_soonWolf') and self._soonWolf:
+                self._soonWolf.stop()
+            return
+
+        if self._startingSoonOverlay is None:
+            from aesgard.wheel_dialog import draw_3d_wolf
+            from PyQt6.QtGui import QPainter
+            import math as _math
+
+            class _SoonWolfWidget(QWidget):
+                def __init__(self, parent=None):
+                    super().__init__(parent)
+                    self.setFixedSize(260, 260)
+                    self._angle = 0.0
+                    self._timer = QTimer(self)
+                    self._timer.setInterval(33)
+                    self._timer.timeout.connect(self._tick)
+
+                def start(self):
+                    if not self._timer.isActive():
+                        self._timer.start()
+
+                def stop(self):
+                    self._timer.stop()
+
+                def _tick(self):
+                    self._angle = (self._angle + 0.04) % (2.0 * _math.pi)
+                    self.update()
+
+                def paintEvent(self, event):
+                    p = QPainter(self)
+                    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+                    draw_3d_wolf(p, self.width() / 2.0, self.height() / 2.0 + 10.0, 92.0, self._angle)
+                    p.end()
+
+            ov = QFrame(self)
+            ov.setObjectName("StartingSoonOverlay")
+            ov.setStyleSheet(
+                "QFrame#StartingSoonOverlay { background-color: #050a12; border: 2px solid #0ea5e9; }"
+            )
+            ol = QVBoxLayout(ov)
+            ol.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            ol.setSpacing(12)
+
+            self._soonWolf = _SoonWolfWidget(ov)
+            lbl_t = QLabel("INICIANDO EM BREVE")
+            lbl_t.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl_t.setStyleSheet("font-size: 40px; font-weight: bold; color: #f0f9ff; letter-spacing: 4px; border: none; background: transparent;")
+            self._lblSoonCountdown = QLabel("05:00")
+            self._lblSoonCountdown.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._lblSoonCountdown.setStyleSheet("font-size: 62px; font-weight: bold; color: #38bdf8; font-family: 'Consolas', monospace; border: none; background: transparent;")
+
+            btnRow = QHBoxLayout()
+            btnReset = QPushButton("↺ Reiniciar")
+            btnReset.setObjectName("BtnSecondary")
+            btnReset.clicked.connect(self._resetStartingSoon)
+            btnStart = QPushButton("▶ Começar Live")
+            btnStart.setObjectName("BtnConfig")
+            btnStart.clicked.connect(self.toggleStartingSoon)
+            btnRow.addWidget(btnReset)
+            btnRow.addWidget(btnStart)
+
+            ol.addWidget(self._soonWolf, alignment=Qt.AlignmentFlag.AlignCenter)
+            ol.addWidget(lbl_t)
+            ol.addWidget(self._lblSoonCountdown)
+            ol.addLayout(btnRow)
+            self._startingSoonOverlay = ov
+
+            self._startingSoonTimer = QTimer(self)
+            self._startingSoonTimer.setInterval(1000)
+            self._startingSoonTimer.timeout.connect(self._tickStartingSoon)
+
+        self._resetStartingSoon()
+        self._startingSoonOverlay.setGeometry(0, 0, self.width(), self.height())
+        self._startingSoonOverlay.raise_()
+        self._startingSoonOverlay.show()
+        self._soonWolf.start()
+        self._startingSoonTimer.start()
+
+    def _resetStartingSoon(self):
+        self._startingSoonRemaining = int(getattr(self.config, 'startingSoonMinutes', 5)) * 60
+        self._updateStartingSoonLabel()
+
+    def _tickStartingSoon(self):
+        if self._startingSoonRemaining > 0:
+            self._startingSoonRemaining -= 1
+        self._updateStartingSoonLabel()
+
+    def _updateStartingSoonLabel(self):
+        if hasattr(self, '_lblSoonCountdown') and self._lblSoonCountdown:
+            mins, secs = divmod(max(0, self._startingSoonRemaining), 60)
+            self._lblSoonCountdown.setText(f"{mins:02d}:{secs:02d}")
 
     def onOpenAnalytics(self):
         get_sound_manager().play("click")
@@ -1191,7 +1643,18 @@ class GamingDashboard(QMainWindow):
             self._logDialog.activateWindow()
 
     def onExitApp(self):
-        """Gracefully closes resources and exits the application."""
+        """Gracefully closes resources and exits the application (blocked if OBS is running)."""
+        if is_obs_running():
+            logger.warning("[PRIVACY] Blocked exit (onExitApp) because OBS/Streamlabs is running.")
+            QMessageBox.warning(
+                self,
+                "🛡️ Proteção de Live",
+                "<b>O OBS Studio está em execução!</b><br><br>"
+                "O encerramento do app foi bloqueado para evitar fechar o overlay "
+                "ou expor o desktop acidentalmente durante a transmissão.<br><br>"
+                "Feche o OBS antes de encerrar o aplicativo."
+            )
+            return
         self.close()
 
     def cleanupResources(self):
@@ -1227,6 +1690,8 @@ class GamingDashboard(QMainWindow):
                     self.hero_card._hltbTimeoutTimer.stop()
                 if hasattr(self.hero_card, '_rouletteTimer') and self.hero_card._rouletteTimer:
                     self.hero_card._rouletteTimer.stop()
+                if hasattr(self.hero_card, 'cubeSpinner') and self.hero_card.cubeSpinner:
+                    self.hero_card.cubeSpinner.stop()
         except Exception:
             pass
 
@@ -1274,6 +1739,17 @@ class GamingDashboard(QMainWindow):
 
         # 9. Stop native gamepad mapper & release any held keys
         try:
+            if hasattr(self, '_obsTimer') and self._obsTimer:
+                self._obsTimer.stop()
+            if hasattr(self, '_curtainWolf') and self._curtainWolf:
+                self._curtainWolf.stop()
+            if hasattr(self, '_soonWolf') and self._soonWolf:
+                self._soonWolf.stop()
+            if hasattr(self, '_startingSoonTimer') and self._startingSoonTimer:
+                self._startingSoonTimer.stop()
+        except Exception:
+            pass
+        try:
             from aesgard.gamepad_mapper import get_gamepad_mapper
             get_gamepad_mapper().stop()
         except Exception:
@@ -1282,6 +1758,18 @@ class GamingDashboard(QMainWindow):
         logger.info("Recursos encerrados com sucesso.")
 
     def closeEvent(self, event):
+        if is_obs_running():
+            logger.warning("[PRIVACY] Blocked closeEvent because OBS/Streamlabs is running.")
+            QMessageBox.warning(
+                self,
+                "🛡️ Proteção de Live",
+                "<b>O OBS Studio está em execução!</b><br><br>"
+                "O encerramento do app foi bloqueado para evitar fechar o overlay "
+                "ou expor o desktop acidentalmente durante a transmissão.<br><br>"
+                "Feche o OBS antes de encerrar o aplicativo."
+            )
+            event.ignore()
+            return
         self.cleanupResources()
         super().closeEvent(event)
         app = QApplication.instance()
