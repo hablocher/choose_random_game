@@ -197,7 +197,66 @@ class GameIntelDialog(QDialog):
         guidesLayout.addStretch()
         self.tabs.addTab(guidesWidget, "🗺️ Detonados & Walkthroughs")
 
-        # Tab 3: Manuais Locais (eXoDOS / DOSBox Docs)
+        # Tab 3: Análises & Notas (Metacritic, OpenCritic, Steam, etc.)
+        reviewsWidget = QWidget()
+        reviewsLayout = QVBoxLayout(reviewsWidget)
+        reviewsLayout.setContentsMargins(16, 16, 16, 16)
+        reviewsLayout.setSpacing(10)
+
+        reviewsHint = QLabel("⭐ Fontes de análises, notas da crítica e avaliações da comunidade:")
+        reviewsHint.setStyleSheet("color: #a0aec0; font-size: 12px; margin-bottom: 6px;")
+        reviewsLayout.addWidget(reviewsHint)
+
+        rGridContainer = QWidget()
+        rGrid = QGridLayout(rGridContainer)
+        rGrid.setSpacing(12)
+
+        reviewLinks = self.intel.get('reviewLinks', {})
+        reviewBtnDefs = [
+            ("Metacritic (Crítica & Usuários)", "Metacritic", "#f59e0b"),
+            ("OpenCritic (Agregador de Notas)", "OpenCritic", "#ef4444"),
+            ("Steam Reviews (Comunidade)", "Steam Reviews", "#38bdf8"),
+            ("IGN Reviews (Notas & Análises)", "IGN Reviews", "#d63031"),
+            ("GameSpot (Críticas & Scores)", "GameSpot", "#0ea5e9"),
+            ("Eurogamer (Reviews)", "Eurogamer", "#3b82f6"),
+            ("MobyGames (Retrô & Histórico)", "MobyGames", "#10b981"),
+            ("Google (Análises em PT-BR)", "Google Reviews PT-BR", "#fdcb6e"),
+        ]
+
+        r_row = 0
+        r_col = 0
+        for label, key, color in reviewBtnDefs:
+            url = reviewLinks.get(key)
+            if url:
+                btn = QPushButton(f"⭐  {label}")
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.setStyleSheet(f"""
+                    QPushButton {{
+                        background-color: #161b26;
+                        color: #ffffff;
+                        border: 1px solid #2e384d;
+                        border-left: 4px solid {color};
+                        padding: 10px 14px;
+                        font-size: 12px;
+                        text-align: left;
+                    }}
+                    QPushButton:hover {{
+                        background-color: #1e2536;
+                        border-color: {color};
+                    }}
+                """)
+                btn.clicked.connect(lambda _, u=url: webbrowser.open(u))
+                rGrid.addWidget(btn, r_row, r_col)
+                r_col += 1
+                if r_col >= 2:
+                    r_col = 0
+                    r_row += 1
+
+        reviewsLayout.addWidget(rGridContainer)
+        reviewsLayout.addStretch()
+        self.tabs.addTab(reviewsWidget, "⭐ Análises & Notas")
+
+        # Tab 4: Manuais Locais (eXoDOS / DOSBox Docs)
         manualsWidget = QWidget()
         mLayout = QVBoxLayout(manualsWidget)
         mLayout.setContentsMargins(14, 14, 14, 14)
@@ -236,7 +295,7 @@ class GameIntelDialog(QDialog):
 
         try:
             from aesgard.hltb import fetch_hltb_data
-            hltb_info = fetch_hltb_data(self.intel['cleanTitle'])
+            hltb_info = fetch_hltb_data(self.intel['cleanTitle'], timeout=3.5)
         except Exception:
             hltb_info = None
 
@@ -289,14 +348,15 @@ class GameIntelDialog(QDialog):
 
             hLayout.addLayout(cardsRow)
 
-            if hltb_info.get("hltb_url"):
+            hltb_web_url = hltb_info.get("url") or hltb_info.get("hltb_url")
+            if hltb_web_url:
                 btnHltbWeb = QPushButton("🔗 Ver Ficha Completa no HowLongToBeat.com")
                 btnHltbWeb.setCursor(Qt.CursorShape.PointingHandCursor)
                 btnHltbWeb.setStyleSheet("background-color: #1e2433; color: #38bdf8; border: 1px solid #0284c7; padding: 10px; border-radius: 8px;")
-                btnHltbWeb.clicked.connect(lambda _, u=hltb_info["hltb_url"]: webbrowser.open(u))
+                btnHltbWeb.clicked.connect(lambda _, u=hltb_web_url: webbrowser.open(u))
                 hLayout.addWidget(btnHltbWeb)
         else:
-            noHltb = QLabel("Estimativas detalhadas não encontradas no HowLongToBeat para este título.\nVocê ainda pode consultar o link na aba 'Detonados & Walkthroughs'.")
+            noHltb = QLabel("Não encontrado no HowLongToBeat para este título.\nVocê ainda pode consultar o link na aba 'Detonados & Walkthroughs'.")
             noHltb.setAlignment(Qt.AlignmentFlag.AlignCenter)
             noHltb.setStyleSheet("color: #718096; font-size: 13px; padding: 40px;")
             hLayout.addWidget(noHltb)

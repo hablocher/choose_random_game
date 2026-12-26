@@ -33,6 +33,23 @@ def getGuideLinks(gameTitle: str) -> Dict[str, str]:
         "Google Dicas": f"https://www.google.com/search?q={encoded}+dicas+detonado+guia"
     }
 
+def getReviewLinks(gameTitle: str) -> Dict[str, str]:
+    """Generates direct 1-click game review and score aggregator search URLs."""
+    clean = re.sub(r'\(.*?\)', '', gameTitle)
+    clean = re.sub(r'\[.*?\]', '', clean).replace('.lnk', '').replace('.exe', '').strip()
+    encoded = requests.utils.quote(clean)
+
+    return {
+        "Metacritic": f"https://www.metacritic.com/search/{encoded}/?page=1&category=13",
+        "OpenCritic": f"https://opencritic.com/browse/all?q={encoded}",
+        "Steam Reviews": f"https://store.steampowered.com/search/?term={encoded}",
+        "IGN Reviews": f"https://www.ign.com/search?q={encoded}+review",
+        "GameSpot": f"https://www.gamespot.com/search/?q={encoded}+review",
+        "Eurogamer": f"https://www.eurogamer.net/search?q={encoded}+review",
+        "MobyGames": f"https://www.mobygames.com/search/?q={encoded}",
+        "Google Reviews PT-BR": f"https://www.google.com/search?q={encoded}+analise+review+nota"
+    }
+
 def findLocalGameManuals(gameEntry: str) -> List[Dict[str, str]]:
     """
     Finds manuals, maps, hint sheets and documentation inside eXoDOS or local game folders.
@@ -118,6 +135,7 @@ def getFullGameIntel(gameEntry: str) -> Dict:
 
     synopsis_data = fetchGameSynopsis(clean_title)
     guide_links = getGuideLinks(clean_title)
+    review_links = getReviewLinks(clean_title)
     manuals = findLocalGameManuals(gameEntry)
 
     return {
@@ -128,5 +146,6 @@ def getFullGameIntel(gameEntry: str) -> Dict:
         "genre": synopsis_data.get("genre", ""),
         "source": synopsis_data.get("source", ""),
         "guideLinks": guide_links,
+        "reviewLinks": review_links,
         "manuals": manuals
     }

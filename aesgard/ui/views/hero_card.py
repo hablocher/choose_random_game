@@ -11,11 +11,11 @@ from PyQt6.QtWidgets import (
     QFrame, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QComboBox, QMessageBox,
     QInputDialog
 )
-from PyQt6.QtCore import Qt, QTimer, QRectF
+from PyQt6.QtCore import Qt, QTimer, QRectF, pyqtSignal
 from PyQt6.QtGui import QFont, QPixmap, QImage, QColor, QPainter, QPen
 
 from aesgard.gameutil import (
-    executeGame, installGame, findGameIcon, chooseGame,
+    executeGame, installGame, openGameFolder, findGameIcon, chooseGame,
     linkPrefix, exodosPrefix
 )
 from aesgard.playnite import PLAYNITE_PREFIX
@@ -45,6 +45,8 @@ logger = logging.getLogger(__name__)
 
 class HeroCardWidget(QFrame):
     """Component for the primary random game spotlight card and associated actions."""
+    hltbLoaded = pyqtSignal(int, str, str, str, object)
+
     def __init__(self, dashboard, parent=None):
         super().__init__(parent)
         self.dashboard = dashboard
@@ -52,6 +54,11 @@ class HeroCardWidget(QFrame):
         self.mysteryRevealed = False
         self._rouletteTimer = None
         self._rouletteTicks = 0
+        self._hltbRequestSeq = 0
+        self._hltbTimeoutTimer = QTimer(self)
+        self._hltbTimeoutTimer.setSingleShot(True)
+        self._hltbTimeoutTimer.timeout.connect(self._on_hltb_ui_timeout)
+        self.hltbLoaded.connect(self._on_hltb_loaded)
         self._build_ui()
 
     def _build_ui(self):
@@ -123,9 +130,9 @@ class HeroCardWidget(QFrame):
         self.gameStatsLabel.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.gameStatsLabel)
 
-        # 4. Quick Actions (Favorite & Finished - 2 generous buttons)
+        # 4. Quick Actions (Favorite, Finished, Open Folder)
         quickBar = QHBoxLayout()
-        quickBar.setSpacing(8)
+        quickBar.setSpacing(6)
 
         self.btnFavorite = QPushButton("⭐ Favoritar")
         self.btnFavorite.setObjectName("BtnSecondary")
@@ -139,8 +146,15 @@ class HeroCardWidget(QFrame):
         self.btnFinish.setToolTip("Marcar ou desmarcar como zerado/concluído")
         self.btnFinish.clicked.connect(self.onToggleFinished)
 
+        self.btnOpenFolder = QPushButton("📂 Abrir Pasta")
+        self.btnOpenFolder.setObjectName("BtnSecondary")
+        self.btnOpenFolder.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnOpenFolder.setToolTip("Abre a pasta local onde o jogo sorteado está instalado")
+        self.btnOpenFolder.clicked.connect(self.onOpenGameFolder)
+
         quickBar.addWidget(self.btnFavorite, 1)
         quickBar.addWidget(self.btnFinish, 1)
+        quickBar.addWidget(self.btnOpenFolder, 1)
         layout.addLayout(quickBar)
 
         # 5. Challenge Banner (dismissible)
@@ -221,7 +235,7 @@ class HeroCardWidget(QFrame):
         self.btnHeroIntel = QPushButton("ℹ️ Guia & Dicas")
         self.btnHeroIntel.setProperty("class", "ActionHubBtn")
         self.btnHeroIntel.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnHeroIntel.setToolTip("Abre central com sinopse, estimativas do HowLongToBeat e detonados")
+        self.btnHeroIntel.setToolTip("Abre central com sinopse, análises (Metacritic, OpenCritic, etc.), HowLongToBeat e detonados")
         self.btnHeroIntel.clicked.connect(self.onOpenHeroIntel)
 
         self.btnCuratorPitch = QPushButton("💡 Por que Jogar?")
@@ -245,10 +259,10 @@ class HeroCardWidget(QFrame):
         liveRow = QHBoxLayout()
         liveRow.setSpacing(6)
 
-        self.btnWheelOfFortune = QPushButton("🎡 Roleta")
+        self.btnWheelOfFortune = QPushButton("🎡 Girar Roleta")
         self.btnWheelOfFortune.setProperty("class", "ActionHubBtn")
         self.btnWheelOfFortune.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnWheelOfFortune.setToolTip("Gira a Roda da Fortuna para escolher o jogo")
+        self.btnWheelOfFortune.setToolTip("Gira a Roda da Fortuna principal exibida na tela")
         self.btnWheelOfFortune.clicked.connect(self.onOpenWheelOfFortune)
         liveRow.addWidget(self.btnWheelOfFortune)
 
@@ -363,55 +377,42 @@ class HeroCardWidget(QFrame):
         )
 
         overlay_hltb = "--"
-        def _apply_hltb_ui(data):
-            if data:
-                hours = data.get("main_story", 0.0) or data.get("main_extra", 0.0) or data.get("completionist", 0.0)
-                if hours and hours > 0:
-                    dur_str = format_hltb_duration(hours)
-                    self.hltbBadge.setText(dur_str)
-                    self.hltbBadge.setStyleSheet(get_duration_badge_style(hours))
-                    self.hltbBadge.setToolTip(
-                        f"Campanha Principal: {data.get('main_story', 0):.1f}h\n"
-                        f"História + Extras: {data.get('main_extra', 0):.1f}h\n"
-                        f"Complecionista (100%): {data.get('completionist', 0):.1f}h"
-                    )
-                    update_overlay_game(display_name, platform, f"~{hours:.1f}h")
-                    return
-            self.hltbBadge.setText("⏱️ HLTB: --")
-            self.hltbBadge.setStyleSheet("background-color: #334155; color: #94a3b8; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: bold;")
-            self.hltbBadge.setToolTip("Tempo não catalogado no HowLongToBeat")
-            update_overlay_game(display_name, platform, "--")
+        self._hltbRequestSeq += 1
+        current_seq = self._hltbRequestSeq
+        self._hltbTimeoutTimer.stop()
 
         try:
             hltb_info = get_cached_hltb(display_name)
             if hltb_info is not None:
-                _apply_hltb_ui(hltb_info)
+                self._apply_hltb_ui(hltb_info, display_name, platform)
                 hours = hltb_info.get('main_story', 0) or hltb_info.get('main_extra', 0) or hltb_info.get('completionist', 0)
                 if hours > 0:
                     overlay_hltb = f"~{hours:.1f}h"
             else:
                 self.hltbBadge.setText("⏱️ HLTB: ...")
-                self.hltbBadge.setStyleSheet("background-color: #1e293b; color: #38bdf8; border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: bold;")
-                self.hltbBadge.setToolTip("Consultando estimativa no HowLongToBeat em segundo plano...")
+                self.hltbBadge.setStyleSheet("background-color: #1e293b; color: #38bdf8; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;")
+                self.hltbBadge.setToolTip("Consultando estimativa no HowLongToBeat (máx. 4s)...")
                 overlay_hltb = "--"
+                self._hltbPendingMeta = (current_seq, display_name, platform)
+                self._hltbTimeoutTimer.start(5000)
 
-                def _fetch_bg(target_entry, target_name):
+                def _fetch_bg(req_seq, target_entry, target_name, target_plat):
                     res = None
                     try:
-                        res = fetch_hltb_data(target_name, timeout=5.0)
+                        res = fetch_hltb_data(target_name, timeout=4.0)
                     except Exception as ex:
                         logger.debug(f"Async HLTB error: {ex}")
                         res = None
-                    finally:
-                        def _update_if_current():
-                            if getattr(self.dashboard, 'currentChoice', None) == target_entry:
-                                _apply_hltb_ui(res)
-                        QTimer.singleShot(0, _update_if_current)
+                    self.hltbLoaded.emit(req_seq, target_entry, target_name, target_plat, res)
 
-                threading.Thread(target=_fetch_bg, args=(gameEntry, display_name), daemon=True).start()
+                threading.Thread(
+                    target=_fetch_bg,
+                    args=(current_seq, gameEntry, display_name, platform),
+                    daemon=True
+                ).start()
         except Exception as e:
             logger.debug(f"Erro ao obter badge HLTB: {e}")
-            _apply_hltb_ui(None)
+            self._apply_hltb_ui(None, display_name, platform)
             overlay_hltb = "--"
 
         info = findGameInfo(gameEntry)
@@ -497,6 +498,56 @@ class HeroCardWidget(QFrame):
             update_overlay_game(display_name, platform, overlay_hltb)
         except Exception as e:
             logger.warning(f"Error rendering icon in dashboard: {e}")
+
+    def _apply_hltb_ui(self, data, display_name: str, platform: str):
+        if data:
+            hours = data.get("main_story", 0.0) or data.get("main_extra", 0.0) or data.get("completionist", 0.0)
+            if hours and hours > 0:
+                dur_str = format_hltb_duration(hours)
+                self.hltbBadge.setText(f"⏱️ {dur_str}")
+                self.hltbBadge.setStyleSheet(get_duration_badge_style(hours))
+                self.hltbBadge.setToolTip(
+                    f"Campanha Principal: {data.get('main_story', 0):.1f}h\n"
+                    f"História + Extras: {data.get('main_extra', 0):.1f}h\n"
+                    f"Complecionista (100%): {data.get('completionist', 0):.1f}h"
+                )
+                update_overlay_game(display_name, platform, f"~{hours:.1f}h")
+                return
+        self.hltbBadge.setText("⏱️ Não encontrado")
+        self.hltbBadge.setStyleSheet(
+            "background-color: #334155; color: #94a3b8; border-radius: 6px; padding: 3px 8px; font-size: 10px; font-weight: bold;"
+        )
+        self.hltbBadge.setToolTip("Tempo não encontrado no HowLongToBeat na primeira busca.")
+        update_overlay_game(display_name, platform, "--")
+
+    def _on_hltb_loaded(self, req_seq: int, target_entry: str, display_name: str, platform: str, res):
+        if req_seq != self._hltbRequestSeq:
+            return
+        self._hltbTimeoutTimer.stop()
+        if getattr(self.dashboard, 'currentChoice', None) == target_entry:
+            self._apply_hltb_ui(res, display_name, platform)
+
+    def _on_hltb_ui_timeout(self):
+        meta = getattr(self, '_hltbPendingMeta', None)
+        if not meta:
+            return
+        req_seq, display_name, platform = meta
+        if req_seq == self._hltbRequestSeq:
+            self._apply_hltb_ui(None, display_name, platform)
+
+    def onOpenGameFolder(self):
+        target = getattr(self.dashboard, 'currentChoice', None)
+        if not target:
+            return
+        cfg = getattr(self.dashboard, 'config', None)
+        pn_path = getattr(cfg, 'playnitePath', '') if cfg else ''
+        ok, info = openGameFolder(target, playnitePath=pn_path)
+        if not ok:
+            QMessageBox.warning(
+                self,
+                "Abrir Pasta do Jogo",
+                f"Não foi possível abrir a pasta de:\n{formatDisplayName(target)}\n\n{info}"
+            )
 
     def onPlayHero(self):
         target = getattr(self.dashboard, 'currentChoice', None)
@@ -717,6 +768,12 @@ class HeroCardWidget(QFrame):
             self.dashboard.liveHistoryView.onRecordCurrentHeroLive()
 
     def onOpenWheelOfFortune(self):
+        wheel_panel = getattr(self.dashboard, 'wheel_panel', None)
+        if wheel_panel is not None:
+            if hasattr(self.dashboard, 'switchView'):
+                self.dashboard.switchView(0)
+            wheel_panel.start_spin()
+            return
         pool = getattr(self.dashboard, 'content', [])
         cands_count = min(12, len(pool))
         cands = random.sample(pool, cands_count) if len(pool) >= cands_count else pool

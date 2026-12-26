@@ -242,19 +242,97 @@ def executeEXE(choosedGame):
         return True
     return False
 
+def resolveGameFolder(choosedGame, playnitePath=None):
+    """
+    Resolves the local directory for a game entry across all sources:
+    - Playnite (InstallDirectory or ROM directory)
+    - eXoDOS (installed folder or metadata folder)
+    - Shortcuts (.lnk target directory / .url directory)
+    - Local game folder or file path
+    Returns absolute directory path or empty string if unavailable.
+    """
+    if isinstance(choosedGame, (tuple, list)):
+        choosedGame = choosedGame[0] if len(choosedGame) > 0 else ""
+    if not choosedGame:
+        return ""
+
+    # 1. Playnite game
+    if choosedGame.startswith(PLAYNITE_PREFIX):
+        parts = choosedGame.split(":")
+        game_id = parts[-1]
+        from aesgard.playnite import getPlayniteGameFolder
+        pn_path = playnitePath or getattr(__CONFIG__, 'playnitePath', '')
+        return getPlayniteGameFolder(game_id, playnitePath=pn_path)
+
+    # 2. eXoDOS game
+    if choosedGame.startswith(exodosPrefix) or "exodos" in choosedGame.lower():
+        target_dir = choosedGame[len(exodosPrefix):] if choosedGame.startswith(exodosPrefix) else choosedGame
+        if os.path.isdir(target_dir):
+            return target_dir
+        exodos_loc = getattr(__CONFIG__, 'EXODOSLocation', '') or ''
+        if exodos_loc:
+            folder_name = os.path.basename(target_dir.rstrip("/\\"))
+            metadata_folder = getattr(__CONFIG__, 'EXODOSMetadataFolder', '!dos')
+            for candidate in (
+                os.path.join(exodos_loc, folder_name),
+                os.path.join(exodos_loc, metadata_folder, folder_name),
+            ):
+                if os.path.isdir(candidate):
+                    return candidate
+        return ""
+
+    # 3. Shortcut (.lnk / .url)
+    if choosedGame.startswith(linkPrefix):
+        link_path = choosedGame[len(linkPrefix):]
+        if link_path.lower().endswith(".lnk") and os.path.exists(link_path):
+            try:
+                shell = win32com.client.Dispatch("WScript.Shell")
+                shortcut = shell.CreateShortcut(link_path)
+                target = shortcut.Targetpath
+                if target and os.path.isdir(target):
+                    return target
+                if target and os.path.isfile(target):
+                    return os.path.dirname(target)
+                work_dir = getattr(shortcut, "WorkingDirectory", "")
+                if work_dir and os.path.isdir(work_dir):
+                    return work_dir
+            except Exception as e:
+                logger.debug(f"Could not resolve shortcut target for '{link_path}': {e}")
+        parent = os.path.dirname(link_path)
+        if parent and os.path.isdir(parent):
+            return parent
+        return ""
+
+    # 4. Local folder / file
+    if os.path.isdir(choosedGame):
+        return choosedGame
+    if os.path.isfile(choosedGame):
+        return os.path.dirname(choosedGame)
+
+    return ""
+
+
+def openGameFolder(choosedGame, playnitePath=None):
+    """
+    Opens the resolved folder of the game in Windows Explorer.
+    Returns (success: bool, path_or_message: str).
+    """
+    folder = resolveGameFolder(choosedGame, playnitePath=playnitePath)
+    if not folder:
+        return False, "Pasta do jogo não encontrada (o jogo pode não estar instalado ou não possuir pasta local)."
+    try:
+        logger.info(f"Opening game folder: '{folder}'")
+        os.startfile(folder)
+        return True, folder
+    except Exception as e:
+        logger.error(f"Error opening game folder '{folder}': {e}")
+        return False, f"Erro ao abrir a pasta:\n{folder}\n\n{e}"
+
+
 def fallBackToGameFolder(choosedGame):
     """Opens folder in explorer if no direct launcher was found."""
-    clean = choosedGame
-    if clean.startswith(exodosPrefix):
-        clean = clean[len(exodosPrefix):]
-    elif clean.startswith(linkPrefix):
-        clean = os.path.dirname(clean[len(linkPrefix):])
-        
-    if os.path.isdir(clean):
-        logger.info(f"Opening game folder: '{clean}'")
-        os.startfile(clean)
-        return True
-    return False
+    ok, _ = openGameFolder(choosedGame)
+    return ok
 
 import datetime
 

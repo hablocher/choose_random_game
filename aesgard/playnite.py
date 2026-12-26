@@ -269,6 +269,84 @@ def installPlayniteGame(gameId: str, playnitePath: str = None, uriPrefix: str = 
             logger.error(f"Fallback install launch failed: {we}")
             return False
 
+def getPlayniteGameFolder(gameId: str, playnitePath: str = None) -> str:
+    """
+    Resolves the installation or ROM folder for a Playnite game ID.
+    Checks playnite_games.json first (instant), then falls back to a read-only
+    LiteDB lookup in library/games.db when available.
+    """
+    if not gameId:
+        return ""
+
+    project_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    target_path = playnitePath or getDefaultPlaynitePath()
+
+    # 1. Fast lookup in exported JSON (if InstallDirectory / RomDir is present)
+    json_candidates = [
+        os.path.join(project_dir, "playnite_games.json"),
+        os.path.join(target_path, "playnite_games.json") if target_path else "",
+        os.path.join(target_path, "library", "playnite_games.json") if target_path else "",
+    ]
+    for json_file in json_candidates:
+        if json_file and os.path.isfile(json_file):
+            try:
+                with open(json_file, "r", encoding="utf-8-sig") as f:
+                    data = json.load(f)
+                for item in data:
+                    if str(item.get("Id", item.get("id", ""))).lower() == gameId.lower():
+                        inst_dir = item.get("InstallDirectory") or item.get("install_directory") or ""
+                        rom_dir = item.get("RomDir") or item.get("rom_dir") or ""
+                        for candidate in (inst_dir, rom_dir):
+                            if candidate and os.path.isdir(candidate):
+                                return candidate
+                        break
+            except Exception as e:
+                logger.debug(f"Error checking JSON for Playnite folder ({json_file}): {e}")
+
+    # 2. Read-only LiteDB fallback via PowerShell (short timeout, never kills Playnite)
+    if not target_path:
+        return ""
+    db_path = os.path.join(target_path, "library", "games.db")
+    dll_path = os.path.join(target_path, "LiteDB.dll")
+    if not (os.path.isfile(db_path) and os.path.isfile(dll_path)):
+        return ""
+
+    ps_script = (
+        f"Add-Type -Path '{dll_path.replace(chr(39), chr(39)*2)}'; "
+        f"$db = New-Object LiteDB.LiteDatabase('Filename={db_path.replace(chr(39), chr(39)*2)};ReadOnly=true'); "
+        f"try {{ "
+        f"$col = $db.GetCollection('Game'); "
+        f"$g = $col.FindById([Guid]'{gameId}'); "
+        f"if ($g) {{ "
+        f"if ($g['InstallDirectory'] -and $g['InstallDirectory'].AsString) {{ Write-Output $g['InstallDirectory'].AsString }} "
+        f"elseif ($g['Roms'] -and $g['Roms'].IsArray -and $g['Roms'].AsArray.Count -gt 0) {{ "
+        f"$rp = $g['Roms'].AsArray[0]['Path'].AsString; "
+        f"if ($rp) {{ $rp = $rp.Replace('{{InstallDir}}', ''); Write-Output $rp }} "
+        f"}} }} "
+        f"}} finally {{ $db.Dispose() }}"
+    )
+    try:
+        import subprocess
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            errors="replace"
+        )
+        out = (res.stdout or "").strip()
+        if out:
+            out_path = out.splitlines()[0].strip()
+            if os.path.isdir(out_path):
+                return out_path
+            if os.path.isfile(out_path):
+                return os.path.dirname(out_path)
+    except Exception as e:
+        logger.debug(f"Playnite LiteDB folder lookup failed for {gameId}: {e}")
+
+    return ""
+
+
 def getPlayniteCoverPath(playnitePath, coverImageOrGameId, libraryFilesDir="library/files"):
     """
     Finds the cover image path in Playnite's library files directory.
