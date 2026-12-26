@@ -561,6 +561,18 @@ class ConfigDialog(QDialog):
         sfxLayout.addLayout(volRow)
 
         layout.addWidget(grpSfx)
+
+        grpEffects = QGroupBox("✨ Efeitos de Revelação na Presa Sorteada (combináveis)")
+        efLayout = QVBoxLayout(grpEffects)
+        efLayout.setSpacing(6)
+        self.chkEffShimmer = QCheckBox("✨ Shimmer Sweep + Moldura Aurora Boreal (padrão)")
+        self.chkEffParticles = QCheckBox("❄️ Explosão de Flocos de Gelo e Ouro (padrão)")
+        self.chkEffPulseRing = QCheckBox("🎯 Pop / Onda de Choque Luminosa (padrão)")
+        self.chkEffPawTrail = QCheckBox("🐾 Trilha de Pegadas de Lobo (opcional)")
+        for cb in (self.chkEffShimmer, self.chkEffParticles, self.chkEffPulseRing, self.chkEffPawTrail):
+            efLayout.addWidget(cb)
+        layout.addWidget(grpEffects)
+
         layout.addStretch()
 
         self.tabs.addTab(self._wrapInScrollArea(tab), "🐺 Tema e Fundo")
@@ -949,6 +961,10 @@ class ConfigDialog(QDialog):
 
         sm = get_sound_manager()
         self.chkThemeSounds.setChecked(getattr(cfg, 'themeSounds', True))
+        self.chkEffShimmer.setChecked(getattr(cfg, 'heroEffectShimmer', True))
+        self.chkEffParticles.setChecked(getattr(cfg, 'heroEffectParticles', True))
+        self.chkEffPulseRing.setChecked(getattr(cfg, 'heroEffectPulseRing', True))
+        self.chkEffPawTrail.setChecked(getattr(cfg, 'heroEffectPawTrail', False))
         vol = int(sm.get_volume() * 100)
         self.sliderVolume.setValue(vol)
         self.lblVolumeVal.setText(f"{vol}%")
@@ -998,7 +1014,11 @@ class ConfigDialog(QDialog):
             "THEME": {
                 "backgroundImage": self.txtBgPath.text().strip(),
                 "backgroundOpacity": f"{(self.sliderOpacity.value() / 100.0):.2f}",
-                "themeSounds": str(self.chkThemeSounds.isChecked())
+                "themeSounds": str(self.chkThemeSounds.isChecked()),
+                "heroEffectShimmer": str(self.chkEffShimmer.isChecked()),
+                "heroEffectParticles": str(self.chkEffParticles.isChecked()),
+                "heroEffectPulseRing": str(self.chkEffPulseRing.isChecked()),
+                "heroEffectPawTrail": str(self.chkEffPawTrail.isChecked()),
             },
             "STREAMER": {
                 "youtubeMainChannel": self.txtYtMain.text().strip(),

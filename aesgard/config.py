@@ -131,6 +131,10 @@ class Config:
         self.themeBackgroundImage          = self.config.get('THEME', 'backgroundImage', fallback='assets/backgrounds/caninos_brancos_lpm.png')
         self.themeBackgroundOpacity        = self.config.getfloat('THEME', 'backgroundOpacity', fallback=0.22)
         self.themeSounds                   = self.config.getboolean('THEME', 'themeSounds', fallback=True)
+        self.heroEffectShimmer             = self.config.getboolean('THEME', 'heroEffectShimmer', fallback=True)
+        self.heroEffectParticles           = self.config.getboolean('THEME', 'heroEffectParticles', fallback=True)
+        self.heroEffectPulseRing           = self.config.getboolean('THEME', 'heroEffectPulseRing', fallback=True)
+        self.heroEffectPawTrail            = self.config.getboolean('THEME', 'heroEffectPawTrail', fallback=False)
 
     def save_theme_setting(self, background_path: str = None, opacity: float = None, theme_sounds: bool = None):
         """Saves updated background image, opacity, and sound theme to choose_random_game.ini."""

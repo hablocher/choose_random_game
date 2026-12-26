@@ -201,12 +201,17 @@ def get_all_achievements() -> List[Dict]:
 def show_achievement_toast(title: str, desc: str, icon: str, parent: QWidget):
     """Displays a sleek floating notification in the bottom right of parent window."""
     toast = QFrame(parent)
+    toast.setObjectName("AchievementToast")
     toast.setStyleSheet("""
-        QFrame {
+        QFrame#AchievementToast {
             background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #1e1b4b, stop:1 #312e81);
             border: 2px solid #818cf8;
             border-radius: 12px;
-            color: #ffffff;
+        }
+        QFrame#AchievementToast QLabel {
+            background: transparent;
+            border: none;
+            padding: 0px;
         }
     """)
     t_layout = QHBoxLayout(toast)
@@ -253,7 +258,8 @@ class AchievementsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("🏆 Troféus & Conquistas do Backlog")
-        self.setFixedSize(680, 580)
+        self.resize(780, 620)
+        self.setMinimumSize(700, 520)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
         self._init_ui()
 
@@ -298,49 +304,59 @@ class AchievementsDialog(QDialog):
 
         for i, a in enumerate(achievements):
             card = QFrame()
-            card.setFixedHeight(95)
+            card.setObjectName("TrophyCard")
+            card.setMinimumHeight(104)
             if a["unlocked"]:
                 card.setStyleSheet("""
-                    QFrame {
+                    QFrame#TrophyCard {
                         background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #0f1c2c, stop:1 #13283f);
                         border: 2px solid #38bdf8;
                         border-radius: 10px;
-                        padding: 8px;
+                    }
+                    QFrame#TrophyCard QLabel {
+                        background: transparent;
+                        border: none;
+                        padding: 0px;
                     }
                 """)
-                icon_color = "#ffffff"
                 status_text = f"✔ Desbloqueado: {str(a.get('unlocked_at', ''))[:10]}"
                 status_color = "#34d399"
             else:
                 card.setStyleSheet("""
-                    QFrame {
+                    QFrame#TrophyCard {
                         background-color: #0a111a;
                         border: 1px solid #1c2f44;
                         border-radius: 10px;
-                        padding: 8px;
+                    }
+                    QFrame#TrophyCard QLabel {
+                        background: transparent;
+                        border: none;
+                        padding: 0px;
                     }
                 """)
-                icon_color = "#475569"
                 status_text = "🔒 Bloqueado"
                 status_color = "#64748b"
 
             card_layout = QHBoxLayout(card)
+            card_layout.setContentsMargins(14, 12, 14, 12)
             card_layout.setSpacing(12)
 
             icon_lbl = QLabel(a["icon"] if a["unlocked"] else "🔒")
-            icon_lbl.setFont(QFont("Segoe UI", 24))
+            icon_lbl.setFont(QFont("Segoe UI Emoji", 24))
+            icon_lbl.setFixedWidth(40)
+            icon_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             card_layout.addWidget(icon_lbl)
 
             col = QVBoxLayout()
-            col.setSpacing(2)
+            col.setSpacing(4)
             n_lbl = QLabel(a["name"])
             n_lbl.setFont(QFont("Segoe UI", 11, QFont.Weight.Bold))
-            n_lbl.setStyleSheet(f"color: {'#ffffff' if a['unlocked'] else '#94a3b8'};")
+            n_lbl.setStyleSheet(f"color: {'#ffffff' if a['unlocked'] else '#cbd5e1'};")
             col.addWidget(n_lbl)
 
             d_lbl = QLabel(a["desc"])
             d_lbl.setFont(QFont("Segoe UI", 9))
-            d_lbl.setStyleSheet("color: #cbd5e1;")
+            d_lbl.setStyleSheet("color: #94a3b8;" if not a["unlocked"] else "color: #e2ecf5;")
             d_lbl.setWordWrap(True)
             col.addWidget(d_lbl)
 
@@ -349,8 +365,7 @@ class AchievementsDialog(QDialog):
             s_lbl.setStyleSheet(f"color: {status_color};")
             col.addWidget(s_lbl)
 
-            card_layout.addLayout(col)
-            card_layout.setStretch(1, 1)
+            card_layout.addLayout(col, 1)
 
             row, c = divmod(i, 2)
             c_layout.addWidget(card, row, c)

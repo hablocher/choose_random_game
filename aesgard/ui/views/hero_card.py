@@ -4,6 +4,7 @@ Hero Card (Presa Sorteada) Component for Canino Gaming.
 The primary spotlight picker featuring random selection, roulette animation,
 HowLongToBeat metadata badge, mystery box mode, challenges, and stream suite actions.
 """
+import math
 import random
 import threading
 import logging
@@ -11,8 +12,8 @@ from PyQt6.QtWidgets import (
     QFrame, QVBoxLayout, QHBoxLayout, QGridLayout, QButtonGroup, QScrollArea, QWidget,
     QLabel, QPushButton, QComboBox, QMessageBox, QInputDialog, QLineEdit
 )
-from PyQt6.QtCore import Qt, QTimer, QRectF, pyqtSignal
-from PyQt6.QtGui import QFont, QPixmap, QImage, QColor, QPainter, QPen
+from PyQt6.QtCore import Qt, QTimer, QRectF, QPointF, pyqtSignal
+from PyQt6.QtGui import QFont, QPixmap, QImage, QColor, QPainter, QPen, QLinearGradient, QRadialGradient, QBrush
 
 from aesgard.gameutil import (
     executeGame, installGame, openGameFolder, findGameIcon, chooseGame,
@@ -43,6 +44,125 @@ from aesgard.achievements import unlock_achievement
 from aesgard.backup import backup_game_saves
 
 logger = logging.getLogger(__name__)
+
+
+class HeroRevealEffectWidget(QWidget):
+    """Lightweight transparent overlay rendering 4 combinable reveal effects:
+    1. Shimmer sweep + Aurora frame glow
+    2. Ice & Klondike Gold particle burst
+    3. Luminous shockwave pulse ring
+    4. Wolf paw trail crossing the cover
+    """
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, True)
+        self._progress = 1.0
+        self._active = False
+        self._opts = (True, True, True, False)  # shimmer, particles, pulse_ring, paw_trail
+        self._particles = []
+        self._rng = random.Random()
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)  # ~30 FPS smooth & light
+        self._timer.timeout.connect(self._step)
+        self.hide()
+
+    def trigger(self, shimmer=True, particles=True, pulse_ring=True, paw_trail=False):
+        if not (shimmer or particles or pulse_ring or paw_trail):
+            return
+        self._opts = (shimmer, particles, pulse_ring, paw_trail)
+        self._progress = 0.0
+        self._active = True
+        self._particles = []
+        if particles:
+            cx, cy = self.width() / 2.0, self.height() / 2.0
+            for _ in range(22):
+                ang = self._rng.uniform(0.0, 2.0 * math.pi)
+                spd = self._rng.uniform(2.2, 5.2)
+                self._particles.append({
+                    "x": cx, "y": cy,
+                    "vx": math.cos(ang) * spd,
+                    "vy": math.sin(ang) * spd - 0.8,
+                    "r": self._rng.uniform(2.5, 5.5),
+                    "color": self._rng.choice(["#38bdf8", "#7dd3fc", "#34d399", "#fbbf24", "#fef08a"]),
+                })
+        self.raise_()
+        self.show()
+        self._timer.start()
+
+    def _step(self):
+        self._progress += 0.028  # ~1.2s total
+        for p in self._particles:
+            p["x"] += p["vx"]
+            p["y"] += p["vy"]
+            p["vy"] += 0.08  # gentle gravity
+        if self._progress >= 1.0:
+            self._progress = 1.0
+            self._active = False
+            self._timer.stop()
+            self.hide()
+        else:
+            self.update()
+
+    def paintEvent(self, event):
+        if not self._active:
+            return
+        shimmer, particles, pulse_ring, paw_trail = self._opts
+        t = self._progress
+        fade = max(0.0, 1.0 - t)
+        w, h = float(self.width()), float(self.height())
+        cx, cy = w / 2.0, h / 2.0
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        # 3. Luminous shockwave pulse ring
+        if pulse_ring:
+            r = 24.0 + (min(w, h) * 0.62) * t
+            ring_color = QColor("#38bdf8" if t < 0.5 else "#34d399")
+            ring_color.setAlpha(int(210 * fade))
+            painter.setPen(QPen(ring_color, 3.5 * fade + 0.8))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawEllipse(QPointF(cx, cy), r, r)
+
+        # 1. Shimmer sweep + Aurora frame glow
+        if shimmer:
+            border_c = QColor("#fbbf24" if t > 0.6 else "#38bdf8")
+            border_c.setAlpha(int(220 * fade))
+            painter.setPen(QPen(border_c, 3.0))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRoundedRect(QRectF(2, 2, w - 4, h - 4), 10, 10)
+
+            sx = -w * 0.4 + (w * 1.8) * t
+            grad = QLinearGradient(sx - 30, 0, sx + 30, h)
+            grad.setColorAt(0.0, QColor(255, 255, 255, 0))
+            grad.setColorAt(0.5, QColor(224, 242, 254, int(135 * fade)))
+            grad.setColorAt(1.0, QColor(255, 255, 255, 0))
+            painter.fillRect(self.rect(), QBrush(grad))
+
+        # 2. Ice & Klondike Gold particle burst
+        if particles:
+            painter.setPen(Qt.PenStyle.NoPen)
+            for p in self._particles:
+                c = QColor(p["color"])
+                c.setAlpha(int(230 * fade))
+                painter.setBrush(QBrush(c))
+                painter.drawEllipse(QPointF(p["x"], p["y"]), p["r"], p["r"])
+
+        # 4. Wolf paw trail crossing diagonally
+        if paw_trail:
+            painter.setFont(QFont("Segoe UI Emoji", 14))
+            steps = 5
+            for i in range(steps):
+                appear = i / float(steps)
+                if t >= appear:
+                    alpha = max(0.0, 1.0 - (t - appear) * 1.4)
+                    if alpha > 0.02:
+                        px = 14 + (w - 36) * (i / float(steps - 1))
+                        py = h - 22 - (h - 46) * (i / float(steps - 1)) + (8 if i % 2 else -8)
+                        c = QColor(125, 211, 252, int(230 * alpha))
+                        painter.setPen(c)
+                        painter.drawText(QPointF(px, py), "🐾")
 
 
 class HeroCardWidget(QFrame):
@@ -141,6 +261,10 @@ class HeroCardWidget(QFrame):
         self.imageLabel.setFixedSize(cover_w, cover_h)
         imgLayout.addWidget(self.imageLabel, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(imgFrame, 0, Qt.AlignmentFlag.AlignCenter)
+
+        # Overlay widget for combinable reveal effects (shimmer, particles, pulse ring, paw trail)
+        self.revealOverlay = HeroRevealEffectWidget(imgFrame)
+        self.revealOverlay.setGeometry(0, 0, cover_w + 8, cover_h + 8)
 
         # Title + Badges + Meta Stats
         self.gameTitleLabel = QLabel("Nome do Jogo")
@@ -309,14 +433,6 @@ class HeroCardWidget(QFrame):
             chipsGrid.addWidget(btn, i // 3, i % 3)
         fc.addLayout(chipsGrid)
 
-        rerollRow = QHBoxLayout()
-        rerollRow.setSpacing(6)
-        self.btnReroll = QPushButton("🎲 Sortear")
-        self.btnReroll.setObjectName("BtnReroll")
-        self.btnReroll.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btnReroll.clicked.connect(self.onRerollHero)
-        rerollRow.addWidget(self.btnReroll)
-
         self.comboRerollFilter = QComboBox()
         self.comboRerollFilter.addItems([
             "Todas as Fontes",
@@ -340,8 +456,34 @@ class HeroCardWidget(QFrame):
             "🕹️ Vibe: Retrô",
             "🧠 Vibe: Estratégia"
         ])
-        rerollRow.addWidget(self.comboRerollFilter, 1)
-        fc.addLayout(rerollRow)
+        self.comboRerollFilter.setMinimumHeight(32)
+        fc.addWidget(self.comboRerollFilter)
+
+        self.btnReroll = QPushButton("🎲  SORTEAR NOVA PRESA")
+        self.btnReroll.setObjectName("BtnReroll")
+        self.btnReroll.setFixedHeight(42)
+        self.btnReroll.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnReroll.setStyleSheet("""
+            QPushButton#BtnReroll {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2563eb, stop:0.5 #0ea5e9, stop:1 #f59e0b);
+                color: #ffffff;
+                font-size: 13px;
+                font-weight: 900;
+                letter-spacing: 0.6px;
+                border: 2px solid #7dd3fc;
+                border-radius: 9px;
+                padding: 8px 16px;
+            }
+            QPushButton#BtnReroll:hover {
+                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #3b82f6, stop:0.5 #38bdf8, stop:1 #fbbf24);
+                border: 2px solid #fef08a;
+            }
+            QPushButton#BtnReroll:pressed {
+                background: #1d4ed8;
+            }
+        """)
+        self.btnReroll.clicked.connect(self.onRerollHero)
+        fc.addWidget(self.btnReroll)
 
         layout.addWidget(filterCard)
 
@@ -750,6 +892,18 @@ class HeroCardWidget(QFrame):
             self.dashboard.refreshTable()
         self.updateHeroDisplay(target)
 
+    def _triggerRevealEffect(self):
+        if not hasattr(self, 'revealOverlay') or not self.revealOverlay:
+            return
+        cfg = getattr(self.dashboard, 'config', None)
+        self.revealOverlay.setGeometry(self.revealOverlay.parent().rect())
+        self.revealOverlay.trigger(
+            shimmer=getattr(cfg, 'heroEffectShimmer', True),
+            particles=getattr(cfg, 'heroEffectParticles', True),
+            pulse_ring=getattr(cfg, 'heroEffectPulseRing', True),
+            paw_trail=getattr(cfg, 'heroEffectPawTrail', False),
+        )
+
     def onRerollHero(self):
         filter_mode = self.comboRerollFilter.currentText()
         content = getattr(self.dashboard, 'content', [])
@@ -807,6 +961,7 @@ class HeroCardWidget(QFrame):
             if isinstance(new_choice, (tuple, list)):
                 new_choice = new_choice[0] if len(new_choice) > 0 else ""
             self.updateHeroDisplay(new_choice)
+            self._triggerRevealEffect()
 
         chk_roulette = getattr(self.dashboard, 'chkRoulette', None)
         if chk_roulette and chk_roulette.isChecked():
