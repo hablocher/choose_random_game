@@ -116,6 +116,8 @@ class Config:
         # -------------------------------------------------------------
         self.streamerRouletteEnabled       = self.config.getboolean('STREAMER', 'rouletteEnabled', fallback=True)
         self.streamerRouletteDurationMs    = self.config.getint('STREAMER', 'rouletteDurationMs', fallback=2600)
+        self.wheelMinSlices                = max(2, self.config.getint('STREAMER', 'wheelMinSlices', fallback=4))
+        self.wheelMaxSlices                = max(self.wheelMinSlices, self.config.getint('STREAMER', 'wheelMaxSlices', fallback=12))
         self.streamerOverlayChromaKey      = self.config.get('STREAMER', 'overlayChromaKey', fallback='dark')
         self.streamerYouTubeMainChannel    = self.config.get('STREAMER', 'youtubeMainChannel', fallback='')
         self.streamerYouTubeLiveChannel    = self.config.get('STREAMER', 'youtubeLiveChannel', fallback='')
