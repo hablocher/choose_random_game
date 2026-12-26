@@ -110,6 +110,7 @@ class Config:
         self.uiTableLimit            = self.config.getint('UI', 'tableLimit', fallback=400)
         self.uiCoverWidth            = self.config.getint('UI', 'coverWidth', fallback=160)
         self.uiCoverHeight           = self.config.getint('UI', 'coverHeight', fallback=160)
+        self.uiStartFullscreen       = self.config.getboolean('UI', 'startFullscreen', fallback=True)
 
         # -------------------------------------------------------------
         # [STREAMER] YouTube Live & Stream Assistant Settings
@@ -119,6 +120,8 @@ class Config:
         self.wheelMinSlices                = max(2, self.config.getint('STREAMER', 'wheelMinSlices', fallback=4))
         self.wheelMaxSlices                = max(self.wheelMinSlices, self.config.getint('STREAMER', 'wheelMaxSlices', fallback=12))
         self.wheelWinnerSpeed              = max(3.0, min(25.0, self.config.getfloat('STREAMER', 'wheelWinnerSpeed', fallback=10.0)))
+        self.wheelMaxFlyers                = max(2, min(20, self.config.getint('STREAMER', 'wheelMaxFlyers', fallback=10)))
+        self.wheelOnlyInstalledDefault     = self.config.getboolean('STREAMER', 'wheelOnlyInstalledDefault', fallback=True)
         self.wheelMusicPath                = self.config.get('STREAMER', 'wheelMusicPath', fallback='assets/sounds/roletrando.wav')
         self.streamerOverlayChromaKey      = self.config.get('STREAMER', 'overlayChromaKey', fallback='dark')
         self.streamerYouTubeMainChannel    = self.config.get('STREAMER', 'youtubeMainChannel', fallback='')

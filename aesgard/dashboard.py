@@ -321,8 +321,10 @@ class GamingDashboard(QMainWindow):
 
     def _toggleFullscreen(self):
         if self.isFullScreen():
+            logger.info("[UI] Exiting fullscreen mode (F11).")
             self.showNormal()
         else:
+            logger.info("[UI] Entering borderless fullscreen mode (F11).")
             self.showFullScreen()
 
     def _focusLibrarySearch(self):
@@ -344,6 +346,7 @@ class GamingDashboard(QMainWindow):
         if not gameEntry:
             return
         self._installingGame = gameEntry
+        logger.info(f"[INSTALL] Started monitoring installation for '{formatDisplayName(gameEntry)}' (every 15s).")
         self.lblInstallMonitor.setText(
             f"📥 Monitorando instalação: {formatDisplayName(gameEntry)} (verificando a cada 15s)"
         )
@@ -352,6 +355,8 @@ class GamingDashboard(QMainWindow):
         self._checkInstallStatus(manual=False)
 
     def stopInstallMonitor(self):
+        if self._installingGame:
+            logger.info(f"[INSTALL] Stopped monitoring '{formatDisplayName(self._installingGame)}'.")
         self._installMonitorTimer.stop()
         self._installingGame = None
         self.installMonitorBar.hide()
@@ -380,6 +385,7 @@ class GamingDashboard(QMainWindow):
             return
         display_name = formatDisplayName(target)
         if is_installed:
+            logger.info(f"[INSTALL] Completed: '{display_name}' marked installed=1.")
             self._installMonitorTimer.stop()
             self._installingGame = None
             self.installMonitorBar.hide()
@@ -706,6 +712,7 @@ class GamingDashboard(QMainWindow):
         self.mainLayout.addWidget(navContainer)
 
     def switchView(self, index):
+        logger.info(f"[UI] Switching view -> index={index}")
         self.stack.setCurrentIndex(index)
         # Auto-pause wheel animations on inactive tabs to save CPU/GPU
         if hasattr(self, 'wheel_panel') and self.wheel_panel:
@@ -774,7 +781,12 @@ class GamingDashboard(QMainWindow):
 
         # Centerpiece Wheel of Fortune Panel (100% independent from HeroCardWidget)
         self._sessionSkippedGames = set()
-        self.wheel_panel = WheelPanelWidget(self.sampleWheelCandidates(only_installed=True), self)
+        only_inst_default = getattr(self.config, 'wheelOnlyInstalledDefault', True)
+        self.wheel_panel = WheelPanelWidget(self.sampleWheelCandidates(only_installed=only_inst_default), self)
+        if hasattr(self.wheel_panel, 'chkOnlyInstalled'):
+            self.wheel_panel.chkOnlyInstalled.blockSignals(True)
+            self.wheel_panel.chkOnlyInstalled.setChecked(only_inst_default)
+            self.wheel_panel.chkOnlyInstalled.blockSignals(False)
         self.wheel_panel.setMinimumWidth(460)
         self.wheel_panel.winnerSelected.connect(self._onWheelWinnerToObs)
         self.wheel_panel.playRequested.connect(self._onPlayWheelWinner)
@@ -829,8 +841,9 @@ class GamingDashboard(QMainWindow):
         try:
             from aesgard.web_overlay import update_overlay_game
             update_overlay_game(display_name, platform, hltb_str, cover_pixmap=pix, status="🎡 SORTEADO NA ROLETA")
-        except Exception:
-            pass
+            logger.info(f"[OBS] Updated overlay with wheel winner: '{display_name}' [{platform}] (hltb={hltb_str})")
+        except Exception as exc:
+            logger.debug(f"[OBS] Overlay update skipped: {exc}")
 
     def _onPlayWheelWinner(self, gameEntry: str):
         """Launches or installs the wheel's winner directly without altering HeroCardWidget."""
@@ -903,6 +916,7 @@ class GamingDashboard(QMainWindow):
         """Updates the Presa Sorteada filter selection without triggering an automatic reroll."""
         if not hasattr(self, 'hero_card'):
             return
+        logger.info(f"[HERO] Quick filter selected (no auto-reroll): mode='{mode}'")
         self.hero_card._pendingBacklogFilter = (mode == "backlog")
         combo = getattr(self.hero_card, 'comboRerollFilter', None)
         if not combo:
@@ -1228,6 +1242,9 @@ def showDashboard(choosedGame, steamOwnedGames, content, config):
         app = QApplication(sys.argv)
 
     dashboard = GamingDashboard(content, choosedGame, steamOwnedGames, config)
-    dashboard.setWindowFlags(dashboard.windowFlags() | Qt.WindowType.FramelessWindowHint)
-    dashboard.showFullScreen()
+    if getattr(config, 'uiStartFullscreen', True):
+        dashboard.setWindowFlags(dashboard.windowFlags() | Qt.WindowType.FramelessWindowHint)
+        dashboard.showFullScreen()
+    else:
+        dashboard.showMaximized()
     app.exec()

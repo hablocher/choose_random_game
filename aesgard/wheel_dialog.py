@@ -511,9 +511,13 @@ class WheelPanelWidget(QFrame):
         if entry not in self._bg_order:
             self._bg_order.append(entry)
 
-        # Spawn at most ONE flyer per unique cover (up to max 10 simultaneous flyers)
+        # Spawn at most ONE flyer per unique cover (up to configured wheelMaxFlyers)
+        cfg = getattr(self.parent(), 'config', None)
+        if cfg is None and hasattr(self.parent(), 'dashboard'):
+            cfg = getattr(self.parent().dashboard, 'config', None)
+        max_flyers = max(2, min(20, int(getattr(cfg, 'wheelMaxFlyers', 10)))) if cfg else 10
         already_flying = any(f["entry"] == entry for f in self._flyers)
-        if not already_flying and len(self._flyers) < 10:
+        if not already_flying and len(self._flyers) < max_flyers:
             self._flyers.append(self._spawn_flyer(entry, random_pos=True))
             self._flyers.sort(key=lambda f: f["depth"])
             self.update()
@@ -538,10 +542,11 @@ class WheelPanelWidget(QFrame):
         try:
             sm = get_sound_manager()
             if sm.is_muted():
+                logger.info("[RODA] Audio muted — skipping spin music.")
                 return
             music_path = self._resolve_wheel_music_path()
             if not music_path:
-                logger.debug("Wheel music file not found; skipping (configure in Config > Streamer).")
+                logger.warning("[RODA] Wheel music file not found; skipping (configure in Config > Streamer).")
                 return
             from PyQt6.QtMultimedia import QMediaPlayer, QAudioOutput
             from PyQt6.QtCore import QUrl
@@ -549,11 +554,13 @@ class WheelPanelWidget(QFrame):
                 self._music_output = QAudioOutput(self)
                 self._music_player = QMediaPlayer(self)
                 self._music_player.setAudioOutput(self._music_output)
-            self._music_output.setVolume(max(0.0, min(1.0, sm.get_volume())))
+            vol = max(0.0, min(1.0, sm.get_volume()))
+            self._music_output.setVolume(vol)
             self._music_player.setSource(QUrl.fromLocalFile(music_path))
             self._music_player.play()
+            logger.info(f"[RODA] Playing spin music: '{music_path}' (vol={vol:.2f})")
         except Exception as exc:
-            logger.debug(f"Could not play wheel music: {exc}")
+            logger.warning(f"[RODA] Could not play wheel music: {exc}")
 
     def _stop_spin_music(self):
         try:
@@ -644,6 +651,10 @@ class WheelPanelWidget(QFrame):
         speed = base_spd * self._fly_rng.uniform(0.92, 1.12)
         target_flyer["vx"] = abs(math.cos(base_angle) * speed) * dx
         target_flyer["vy"] = abs(math.sin(base_angle) * speed) * dy
+        logger.info(
+            f"[RODA] Winner flyer bouncing: '{formatDisplayName(winner)}' "
+            f"corner=({cx:.0f},{cy:.0f}) speed={speed:.2f} px/frame"
+        )
         self.update()
 
     def _step_bg(self):
@@ -997,10 +1008,12 @@ class WheelPanelWidget(QFrame):
     def _on_skip_clicked(self):
         target = self.winner or (self.candidates[0] if self.candidates else "")
         if target:
+            logger.info(f"[RODA] Skipped game for session: '{formatDisplayName(target)}'")
             self.skipRequested.emit(target)
 
     def _on_play_winner(self):
         if self.winner:
+            logger.info(f"[RODA] Play winner clicked: '{formatDisplayName(self.winner)}' ({self.winner})")
             self.playRequested.emit(self.winner)
 
     def _on_history_prev(self):
@@ -1012,6 +1025,7 @@ class WheelPanelWidget(QFrame):
             self.btnPlayWinner.setEnabled(True)
             name = formatDisplayName(prev_game)
             plat = detectPlatform(prev_game)
+            logger.info(f"[RODA] History step back -> [{self._history_idx + 1}/{len(self._history)}] '{name}' [{plat}]")
             self.lblResult.setText(f"↩ HISTÓRICO: {name} [{plat}]")
             self.btnHistoryPrev.setEnabled(self._history_idx > 0)
             self.winnerSelected.emit(prev_game)
@@ -1073,6 +1087,7 @@ class WheelPanelWidget(QFrame):
     def _on_all_covers_loaded(self, gen: int):
         if gen == self.wheel._cover_gen:
             self._is_loading_covers = False
+            logger.info(f"[RODA] Loaded {len(self.wheel._covers)}/{len(self.candidates)} slice covers (gen={gen}). Spin enabled.")
             if not self.wheel.is_spinning and self.candidates:
                 self.btnSpin.setEnabled(True)
                 self.btnSpin.setText("🎡 GIRAR ROLETA!")
@@ -1080,6 +1095,7 @@ class WheelPanelWidget(QFrame):
 
     def set_candidates(self, candidates: list[str]):
         self.candidates = list(candidates) if candidates else []
+        logger.info(f"[RODA] Setting {len(self.candidates)} wheel slice candidates.")
         self._is_loading_covers = bool(self.candidates)
         self._loader_t = 0.0
         if self._is_loading_covers:
@@ -1157,6 +1173,7 @@ class WheelPanelWidget(QFrame):
         self.btnRefresh.setEnabled(True)
         name = formatDisplayName(winner)
         plat = detectPlatform(winner)
+        logger.info(f"[RODA] Spin finished! Winner: '{name}' [{plat}] (raw={winner})")
         self.lblResult.setText(f"🎉 SORTEADO: {name} [{plat}]")
         self.lblResult.setStyleSheet("""
             background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(16, 185, 129, 0.2), stop:1 rgba(6, 182, 212, 0.2));
