@@ -26,7 +26,7 @@ from aesgard.ui.views import (
 from aesgard.database import getDatabaseStats, getPlayedGamesSet, setGameInstalled
 from aesgard.gameutil import chooseGame, checkSingleGameInstalled
 from aesgard.streamer import LiveHistoryManager, StreamerOverlayWindow
-from aesgard.web_overlay import start_overlay_server, update_overlay_channel
+from aesgard.web_overlay import start_overlay_server, stop_overlay_server, update_overlay_channel
 from aesgard.sound import get_sound_manager
 from aesgard.achievements import AchievementsDialog
 from aesgard.analytics import AnalyticsDialog
@@ -398,6 +398,29 @@ class GamingDashboard(QMainWindow):
         self.btnConfig.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btnConfig.clicked.connect(self.onOpenConfigDialog)
         toolLayout.addWidget(self.btnConfig)
+
+        self.btnExit = QPushButton("🚪 Sair")
+        self.btnExit.setObjectName("BtnSecondary")
+        self.btnExit.setToolTip("Encerra o aplicativo fechando o servidor OBS, bot, roleta e timers corretamente")
+        self.btnExit.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnExit.setStyleSheet("""
+            QPushButton {
+                background-color: #1f1218;
+                border: 1px solid #7f1d1d;
+                color: #fca5a5;
+                font-size: 11px;
+                font-weight: bold;
+                border-radius: 6px;
+                padding: 5px 10px;
+            }
+            QPushButton:hover {
+                background-color: #7f1d1d;
+                border-color: #ef4444;
+                color: #ffffff;
+            }
+        """)
+        self.btnExit.clicked.connect(self.onExitApp)
+        toolLayout.addWidget(self.btnExit)
 
         headerLayout.addLayout(toolLayout)
         self.mainLayout.addLayout(headerLayout)
@@ -814,6 +837,88 @@ class GamingDashboard(QMainWindow):
             self.refreshGotyTable()
         except Exception as e:
             logger.exception(f"Error in onSyncSources: {e}")
+
+    def onExitApp(self):
+        """Gracefully closes resources and exits the application."""
+        self.close()
+
+    def cleanupResources(self):
+        """Stops all background timers, sockets, overlay window, and HTTP server cleanly."""
+        if getattr(self, '_resourcesCleaned', False):
+            return
+        self._resourcesCleaned = True
+        logger.info("Encerrando recursos do Canino Gaming...")
+
+        # 1. Stop install monitor timer
+        try:
+            if hasattr(self, '_installMonitorTimer') and self._installMonitorTimer:
+                self._installMonitorTimer.stop()
+        except Exception:
+            pass
+
+        # 2. Stop wheel animation, idle LED & background timers
+        try:
+            if hasattr(self, 'wheel_panel') and self.wheel_panel:
+                if hasattr(self.wheel_panel, 'stop_bg_animation'):
+                    self.wheel_panel.stop_bg_animation()
+                if hasattr(self.wheel_panel, 'wheel'):
+                    self.wheel_panel.wheel.timer.stop()
+                    if hasattr(self.wheel_panel.wheel, '_idle_timer'):
+                        self.wheel_panel.wheel._idle_timer.stop()
+        except Exception:
+            pass
+
+        # 3. Stop hero card timers (HLTB timeout / roulette)
+        try:
+            if hasattr(self, 'hero_card') and self.hero_card:
+                if hasattr(self.hero_card, '_hltbTimeoutTimer') and self.hero_card._hltbTimeoutTimer:
+                    self.hero_card._hltbTimeoutTimer.stop()
+                if hasattr(self.hero_card, '_rouletteTimer') and self.hero_card._rouletteTimer:
+                    self.hero_card._rouletteTimer.stop()
+        except Exception:
+            pass
+
+        # 4. Stop active session stopwatch timer if running
+        try:
+            if hasattr(self, 'session_bar') and self.session_bar:
+                if hasattr(self.session_bar, 'timer') and self.session_bar.timer:
+                    self.session_bar.timer.stop()
+                if hasattr(self.session_bar, 'sessionTimer') and self.session_bar.sessionTimer:
+                    self.session_bar.sessionTimer.stop()
+        except Exception:
+            pass
+
+        # 5. Disconnect Twitch chat bot if connected
+        try:
+            from aesgard.chat_bot import get_chat_bot
+            bot = get_chat_bot()
+            if bot and bot.is_connected():
+                bot.stop_bot()
+        except Exception:
+            pass
+
+        # 6. Close OBS floating overlay window
+        try:
+            if hasattr(self, 'overlayWindow') and self.overlayWindow:
+                self.overlayWindow.close()
+                self.overlayWindow = None
+        except Exception:
+            pass
+
+        # 7. Shutdown OBS web overlay HTTP server
+        try:
+            stop_overlay_server()
+        except Exception as e:
+            logger.debug(f"Erro ao encerrar servidor web overlay: {e}")
+
+        logger.info("Recursos encerrados com sucesso.")
+
+    def closeEvent(self, event):
+        self.cleanupResources()
+        super().closeEvent(event)
+        app = QApplication.instance()
+        if app:
+            app.quit()
 
     def onCleanDatabase(self):
         """Refreshes stats and tables after database cleanup."""
