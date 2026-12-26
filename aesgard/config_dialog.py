@@ -573,6 +573,30 @@ class ConfigDialog(QDialog):
             efLayout.addWidget(cb)
         layout.addWidget(grpEffects)
 
+        grpDisplay = QGroupBox("🖥️ Janela e Exibição")
+        dispLayout = QVBoxLayout(grpDisplay)
+        dispLayout.setSpacing(8)
+        self.chkStartFullscreen = QCheckBox("Iniciar em tela cheia sem bordas (borderless fullscreen)")
+        dispLayout.addWidget(self.chkStartFullscreen)
+        covRow = QHBoxLayout()
+        covRow.addWidget(QLabel("Capa na Presa Sorteada — Largura:"))
+        self.spinCoverWidth = QSpinBox()
+        self.spinCoverWidth.setRange(80, 320)
+        self.spinCoverWidth.setSuffix(" px")
+        self.spinCoverWidth.setMinimumWidth(120)
+        self.spinCoverWidth.setMinimumHeight(34)
+        covRow.addWidget(self.spinCoverWidth)
+        covRow.addWidget(QLabel("  Altura:"))
+        self.spinCoverHeight = QSpinBox()
+        self.spinCoverHeight.setRange(80, 320)
+        self.spinCoverHeight.setSuffix(" px")
+        self.spinCoverHeight.setMinimumWidth(120)
+        self.spinCoverHeight.setMinimumHeight(34)
+        covRow.addWidget(self.spinCoverHeight)
+        covRow.addStretch()
+        dispLayout.addLayout(covRow)
+        layout.addWidget(grpDisplay)
+
         layout.addStretch()
 
         self.tabs.addTab(self._wrapInScrollArea(tab), "🐺 Tema e Fundo")
@@ -649,12 +673,26 @@ class ConfigDialog(QDialog):
         self.spinWinnerSpeed.setRange(3, 25)
         self.spinWinnerSpeed.setValue(10)
         self.spinWinnerSpeed.setSuffix(" px/frame")
-        self.spinWinnerSpeed.setFixedWidth(120)
-        self.spinWinnerSpeed.setMinimumHeight(32)
+        self.spinWinnerSpeed.setMinimumWidth(160)
+        self.spinWinnerSpeed.setMinimumHeight(34)
         speedRow.addWidget(self.spinWinnerSpeed)
         speedRow.addWidget(QLabel("(padrão: 10 px/frame)"))
         speedRow.addStretch()
         rLayout.addLayout(speedRow)
+
+        flyRow = QHBoxLayout()
+        flyRow.addWidget(QLabel("🪁 Máx. Flying Toasters simultâneas:"))
+        self.spinMaxFlyers = QSpinBox()
+        self.spinMaxFlyers.setRange(2, 20)
+        self.spinMaxFlyers.setValue(10)
+        self.spinMaxFlyers.setMinimumWidth(115)
+        self.spinMaxFlyers.setMinimumHeight(34)
+        flyRow.addWidget(self.spinMaxFlyers)
+        flyRow.addStretch()
+        rLayout.addLayout(flyRow)
+
+        self.chkWheelOnlyInstalledDefault = QCheckBox("Iniciar Roda das Presas com '✔ Só instalados' marcado")
+        rLayout.addWidget(self.chkWheelOnlyInstalledDefault)
 
         layout.addWidget(grpRoulette)
 
@@ -781,7 +819,27 @@ class ConfigDialog(QDialog):
         exoRow.addWidget(self.btnBrowseExodos)
         retroLayout.addLayout(exoRow)
 
+        self.chkExodosOnlyInstalled = QCheckBox("Carregar apenas jogos instalados do eXoDOS")
+        retroLayout.addWidget(self.chkExodosOnlyInstalled)
+
+        exoMetaRow = QHBoxLayout()
+        exoMetaRow.addWidget(QLabel("Pasta de metadados:"))
+        self.txtExodosMetaFolder = QLineEdit()
+        self.txtExodosMetaFolder.setPlaceholderText("!dos")
+        self.txtExodosMetaFolder.setMinimumWidth(140)
+        self.txtExodosMetaFolder.setMinimumHeight(32)
+        exoMetaRow.addWidget(self.txtExodosMetaFolder)
+        exoMetaRow.addStretch()
+        retroLayout.addLayout(exoMetaRow)
+
         layout.addWidget(grpRetro)
+
+        grpDesktop = QGroupBox("🔗 Atalhos & Desktop")
+        dkLayout = QVBoxLayout(grpDesktop)
+        self.chkIncludeDesktop = QCheckBox("Incluir atalhos (.lnk / .url) da Área de Trabalho na varredura")
+        dkLayout.addWidget(self.chkIncludeDesktop)
+        layout.addWidget(grpDesktop)
+
         layout.addStretch()
 
         self.tabs.addTab(self._wrapInScrollArea(tab), "🎮 Fontes e Integrações")
@@ -805,8 +863,8 @@ class ConfigDialog(QDialog):
         self.spinSampleSize = QSpinBox()
         self.spinSampleSize.setRange(5, 200)
         self.spinSampleSize.setValue(25)
-        self.spinSampleSize.setFixedWidth(75)
-        self.spinSampleSize.setMinimumHeight(32)
+        self.spinSampleSize.setMinimumWidth(115)
+        self.spinSampleSize.setMinimumHeight(34)
         sampleRow.addWidget(self.spinSampleSize)
         lblSampleDesc = QLabel("jogos por sorteio (variedade estocástica)")
         lblSampleDesc.setStyleSheet("color: #8da4b8;")
@@ -819,16 +877,16 @@ class ConfigDialog(QDialog):
         self.spinWheelMinSlices = QSpinBox()
         self.spinWheelMinSlices.setRange(2, 24)
         self.spinWheelMinSlices.setValue(4)
-        self.spinWheelMinSlices.setFixedWidth(65)
-        self.spinWheelMinSlices.setMinimumHeight(32)
+        self.spinWheelMinSlices.setMinimumWidth(115)
+        self.spinWheelMinSlices.setMinimumHeight(34)
         slicesRow.addWidget(self.spinWheelMinSlices)
 
         slicesRow.addWidget(QLabel("  Máximo:"))
         self.spinWheelMaxSlices = QSpinBox()
         self.spinWheelMaxSlices.setRange(2, 36)
         self.spinWheelMaxSlices.setValue(12)
-        self.spinWheelMaxSlices.setFixedWidth(65)
-        self.spinWheelMaxSlices.setMinimumHeight(32)
+        self.spinWheelMaxSlices.setMinimumWidth(115)
+        self.spinWheelMaxSlices.setMinimumHeight(34)
         slicesRow.addWidget(self.spinWheelMaxSlices)
 
         # Keep min <= max automatically
@@ -843,6 +901,42 @@ class ConfigDialog(QDialog):
 
         self.chkFetchCovers = QCheckBox("Buscar capas online automaticamente (Steam / IGDB) quando indisponíveis localmente")
         genLayout.addWidget(self.chkFetchCovers)
+
+        self.chkOnlyFavorites = QCheckBox("Sortear apenas jogos marcados como Favoritos")
+        genLayout.addWidget(self.chkOnlyFavorites)
+
+        advRow = QHBoxLayout()
+        advRow.addWidget(QLabel("Itens por página (Biblioteca):"))
+        self.spinTableLimit = QSpinBox()
+        self.spinTableLimit.setRange(50, 5000)
+        self.spinTableLimit.setSingleStep(50)
+        self.spinTableLimit.setValue(400)
+        self.spinTableLimit.setMinimumWidth(120)
+        self.spinTableLimit.setMinimumHeight(34)
+        advRow.addWidget(self.spinTableLimit)
+
+        advRow.addWidget(QLabel("  Distância Levenshtein:"))
+        self.spinLevenshtein = QSpinBox()
+        self.spinLevenshtein.setRange(0, 5)
+        self.spinLevenshtein.setValue(2)
+        self.spinLevenshtein.setMinimumWidth(105)
+        self.spinLevenshtein.setMinimumHeight(34)
+        advRow.addWidget(self.spinLevenshtein)
+        advRow.addStretch()
+        genLayout.addLayout(advRow)
+
+        jwRow = QHBoxLayout()
+        from PyQt6.QtWidgets import QDoubleSpinBox
+        jwRow.addWidget(QLabel("Limiar Jaro-Winkler (match de EXE):"))
+        self.spinJaroWinkler = QDoubleSpinBox()
+        self.spinJaroWinkler.setRange(0.50, 1.00)
+        self.spinJaroWinkler.setSingleStep(0.05)
+        self.spinJaroWinkler.setValue(0.85)
+        self.spinJaroWinkler.setMinimumWidth(120)
+        self.spinJaroWinkler.setMinimumHeight(34)
+        jwRow.addWidget(self.spinJaroWinkler)
+        jwRow.addStretch()
+        genLayout.addLayout(jwRow)
 
         layout.addWidget(grpGeneral)
 
@@ -965,6 +1059,9 @@ class ConfigDialog(QDialog):
         self.chkEffParticles.setChecked(getattr(cfg, 'heroEffectParticles', True))
         self.chkEffPulseRing.setChecked(getattr(cfg, 'heroEffectPulseRing', True))
         self.chkEffPawTrail.setChecked(getattr(cfg, 'heroEffectPawTrail', False))
+        self.chkStartFullscreen.setChecked(getattr(cfg, 'uiStartFullscreen', True))
+        self.spinCoverWidth.setValue(getattr(cfg, 'uiCoverWidth', 160))
+        self.spinCoverHeight.setValue(getattr(cfg, 'uiCoverHeight', 160))
         vol = int(sm.get_volume() * 100)
         self.sliderVolume.setValue(vol)
         self.lblVolumeVal.setText(f"{vol}%")
@@ -975,6 +1072,8 @@ class ConfigDialog(QDialog):
         self.chkRouletteEnabled.setChecked(getattr(cfg, 'streamerRouletteEnabled', True))
         self.spinRouletteDur.setValue(getattr(cfg, 'streamerRouletteDurationMs', 2600))
         self.spinWinnerSpeed.setValue(int(round(getattr(cfg, 'wheelWinnerSpeed', 10.0))))
+        self.spinMaxFlyers.setValue(getattr(cfg, 'wheelMaxFlyers', 10))
+        self.chkWheelOnlyInstalledDefault.setChecked(getattr(cfg, 'wheelOnlyInstalledDefault', True))
         self.txtWheelMusic.setText(getattr(cfg, 'wheelMusicPath', 'assets/sounds/roletrando.wav'))
         
         chroma = getattr(cfg, 'streamerOverlayChromaKey', 'dark')
@@ -991,6 +1090,9 @@ class ConfigDialog(QDialog):
         self.txtSteamPath.setText(getattr(cfg, 'steamPath', ''))
 
         self.txtExodosPath.setText(getattr(cfg, 'EXODOSLocation', ''))
+        self.chkExodosOnlyInstalled.setChecked(getattr(cfg, 'EXODOSOnlyInstalled', True))
+        self.txtExodosMetaFolder.setText(getattr(cfg, 'EXODOSMetadataFolder', '!dos'))
+        self.chkIncludeDesktop.setChecked(getattr(cfg, 'includeDesktop', True))
 
         # 4. Maintenance
         self.spinSampleSize.setValue(getattr(cfg, 'randomSampleSize', 25))
@@ -999,6 +1101,10 @@ class ConfigDialog(QDialog):
         self.spinWheelMinSlices.setValue(min_sl)
         self.spinWheelMaxSlices.setValue(max(min_sl, max_sl))
         self.chkFetchCovers.setChecked(getattr(cfg, 'fetchOnlineCovers', True))
+        self.chkOnlyFavorites.setChecked(getattr(cfg, 'onlyFavorites', False))
+        self.spinTableLimit.setValue(getattr(cfg, 'uiTableLimit', 400))
+        self.spinLevenshtein.setValue(getattr(cfg, 'levenshteinMaxDistance', 2))
+        self.spinJaroWinkler.setValue(getattr(cfg, 'jaroWinklerThreshold', 0.85))
 
         self.updateImagePreview(bg_path)
 
@@ -1028,8 +1134,16 @@ class ConfigDialog(QDialog):
                 "wheelMinSlices": str(self.spinWheelMinSlices.value()),
                 "wheelMaxSlices": str(max(self.spinWheelMinSlices.value(), self.spinWheelMaxSlices.value())),
                 "wheelWinnerSpeed": str(self.spinWinnerSpeed.value()),
+                "wheelMaxFlyers": str(self.spinMaxFlyers.value()),
+                "wheelOnlyInstalledDefault": str(self.chkWheelOnlyInstalledDefault.isChecked()),
                 "wheelMusicPath": self.txtWheelMusic.text().strip() or "assets/sounds/roletrando.wav",
                 "overlayChromaKey": self.comboChroma.currentText().split()[0]
+            },
+            "UI": {
+                "startFullscreen": str(self.chkStartFullscreen.isChecked()),
+                "coverWidth": str(self.spinCoverWidth.value()),
+                "coverHeight": str(self.spinCoverHeight.value()),
+                "tableLimit": str(self.spinTableLimit.value()),
             },
             "PLAYNITE": {
                 "enabled": str(self.chkPlayniteEnabled.isChecked()),
@@ -1041,11 +1155,17 @@ class ConfigDialog(QDialog):
                 "steamPath": self.txtSteamPath.text().strip()
             },
             "EXODOS": {
-                "EXODOSLocation": self.txtExodosPath.text().strip()
+                "EXODOSLocation": self.txtExodosPath.text().strip(),
+                "onlyInstalled": str(self.chkExodosOnlyInstalled.isChecked()),
+                "metadataFolder": self.txtExodosMetaFolder.text().strip() or "!dos",
             },
             "CONFIG": {
                 "randomSampleSize": str(self.spinSampleSize.value()),
-                "fetchOnlineCovers": str(self.chkFetchCovers.isChecked())
+                "fetchOnlineCovers": str(self.chkFetchCovers.isChecked()),
+                "includeDesktop": str(self.chkIncludeDesktop.isChecked()),
+                "onlyFavorites": str(self.chkOnlyFavorites.isChecked()),
+                "levenshteinMaxDistance": str(self.spinLevenshtein.value()),
+                "jaroWinklerThreshold": f"{self.spinJaroWinkler.value():.2f}",
             }
         }
 

@@ -567,11 +567,15 @@ class HeroCardWidget(QFrame):
         target = getattr(self.dashboard, 'currentChoice', None)
         if not target or getattr(self, '_loadingUserMeta', False):
             return
+        rating = self.comboRating.currentIndex()
+        status = self.comboPlayStatus.currentText()
+        tags = self.editTags.text().strip()
+        logger.info(f"[HERO] Saving user meta for '{formatDisplayName(target)}': rating={rating}, status={status}, tags='{tags}'")
         setGameUserMeta(
             target,
-            user_rating=self.comboRating.currentIndex(),
-            play_status=self.comboPlayStatus.currentText(),
-            tags=self.editTags.text().strip()
+            user_rating=rating,
+            play_status=status,
+            tags=tags
         )
 
     def updateHeroDisplay(self, gameEntry):
@@ -848,7 +852,10 @@ class HeroCardWidget(QFrame):
         cfg = getattr(self.dashboard, 'config', None)
         pn_path = getattr(cfg, 'playnitePath', '') if cfg else ''
         ok, info = openGameFolder(target, playnitePath=pn_path)
-        if not ok:
+        if ok:
+            logger.info(f"[HERO] Opened folder for '{formatDisplayName(target)}': {info}")
+        else:
+            logger.warning(f"[HERO] Failed to open folder for '{formatDisplayName(target)}': {info}")
             QMessageBox.warning(
                 self,
                 "Abrir Pasta do Jogo",
@@ -896,13 +903,13 @@ class HeroCardWidget(QFrame):
         if not hasattr(self, 'revealOverlay') or not self.revealOverlay:
             return
         cfg = getattr(self.dashboard, 'config', None)
+        s = getattr(cfg, 'heroEffectShimmer', True)
+        p = getattr(cfg, 'heroEffectParticles', True)
+        r = getattr(cfg, 'heroEffectPulseRing', True)
+        w = getattr(cfg, 'heroEffectPawTrail', False)
+        logger.info(f"[HERO] Triggering reveal effect (shimmer={s}, particles={p}, pulse={r}, paw_trail={w})")
         self.revealOverlay.setGeometry(self.revealOverlay.parent().rect())
-        self.revealOverlay.trigger(
-            shimmer=getattr(cfg, 'heroEffectShimmer', True),
-            particles=getattr(cfg, 'heroEffectParticles', True),
-            pulse_ring=getattr(cfg, 'heroEffectPulseRing', True),
-            paw_trail=getattr(cfg, 'heroEffectPawTrail', False),
-        )
+        self.revealOverlay.trigger(shimmer=s, particles=p, pulse_ring=r, paw_trail=w)
 
     def onRerollHero(self):
         filter_mode = self.comboRerollFilter.currentText()
@@ -960,6 +967,10 @@ class HeroCardWidget(QFrame):
             new_choice = chooseGame(filtered_content, sampleSize=s_size)
             if isinstance(new_choice, (tuple, list)):
                 new_choice = new_choice[0] if len(new_choice) > 0 else ""
+            logger.info(
+                f"[HERO] Reroll filter='{filter_mode}' pool={len(filtered_content)}/{len(content)} "
+                f"-> '{formatDisplayName(new_choice)}'"
+            )
             self.updateHeroDisplay(new_choice)
             self._triggerRevealEffect()
 

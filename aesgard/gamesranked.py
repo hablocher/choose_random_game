@@ -52,9 +52,10 @@ def fetchGamesRankedFromWeb(limit: int = 200, timeout: float = 10.0) -> List[Dic
         )
     }
     try:
+        logger.info(f"[GAMESRANKED] Fetching live ranking from {GAMESRANKED_URL}")
         resp = requests.get(GAMESRANKED_URL, headers=headers, timeout=timeout)
         if resp.status_code != 200 or not resp.text:
-            logger.warning(f"GamesRanked returned HTTP {resp.status_code}.")
+            logger.warning(f"[GAMESRANKED] HTTP {resp.status_code}.")
             return []
 
         tbody_idx = resp.text.find('<tbody id="rows">')

@@ -63,8 +63,10 @@ def fetch_opencritic_year(year: int, limit: int = 20, timeout: float = 8.0) -> L
     """Fetches top games for a given year directly from opencritic.com/browse/all/{year}."""
     url = f"https://opencritic.com/browse/all/{int(year)}"
     try:
+        logger.info(f"[OPENCRITIC] Fetching year={year} from {url}")
         resp = requests.get(url, headers=_HEADERS, timeout=timeout)
         if resp.status_code != 200 or not resp.text:
+            logger.warning(f"[OPENCRITIC] HTTP {resp.status_code} for year={year}.")
             return []
         titles = re.findall(r'class="game-name[^"]*"[^>]*>\s*<a[^>]*>([^<]+)</a>', resp.text)
         scores = re.findall(r'inner-orb[^>]*>\s*(\d{1,3})\s*<', resp.text)
@@ -96,8 +98,10 @@ def fetch_steam250_year(year: int, limit: int = 250, timeout: float = 10.0) -> L
     """Fetches Steam Top 250 for a given year (or year=0 for All-Time /top250)."""
     url = "https://steam250.com/top250" if int(year) == 0 else f"https://steam250.com/{int(year)}"
     try:
+        logger.info(f"[STEAM250] Fetching year={year} from {url}")
         resp = requests.get(url, headers=_HEADERS, timeout=timeout)
         if resp.status_code != 200 or not resp.text:
+            logger.warning(f"[STEAM250] HTTP {resp.status_code} for year={year}.")
             return []
         matches = re.findall(
             r'class=title><div><a[^>]*club\.steam250\.com/app/(\d+)[^>]*>([^<]+)</a>',

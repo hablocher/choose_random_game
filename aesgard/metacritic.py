@@ -31,9 +31,10 @@ def fetchMetacriticTop10FromWeb(year: int, timeout: float = 8.0) -> List[Dict]:
         )
     }
     try:
+        logger.info(f"[METACRITIC] Fetching Top 10 for year={year} from {url}")
         resp = requests.get(url, headers=headers, timeout=timeout)
         if resp.status_code != 200 or not resp.text:
-            logger.warning(f"Metacritic returned HTTP {resp.status_code} for year {year}.")
+            logger.warning(f"[METACRITIC] HTTP {resp.status_code} for year={year}.")
             return []
         matches = re.findall(
             r'data-title="([^"]+)".*?c-siteReviewScore[^>]*>\s*<span>(\d{1,3})</span>',
