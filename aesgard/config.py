@@ -139,6 +139,12 @@ class Config:
         self.heroEffectPulseRing           = self.config.getboolean('THEME', 'heroEffectPulseRing', fallback=True)
         self.heroEffectPawTrail            = self.config.getboolean('THEME', 'heroEffectPawTrail', fallback=False)
 
+        # -------------------------------------------------------------
+        # [GAMEPAD] Native Joystick-to-Keyboard Mapper for DOSBox/eXoDOS
+        # -------------------------------------------------------------
+        self.gamepadAutoEnable             = self.config.getboolean('GAMEPAD', 'autoEnable', fallback=True)
+        self.gamepadDeadzone               = max(0.10, min(0.80, self.config.getfloat('GAMEPAD', 'deadzone', fallback=0.35)))
+
     def save_theme_setting(self, background_path: str = None, opacity: float = None, theme_sounds: bool = None):
         """Saves updated background image, opacity, and sound theme to choose_random_game.ini."""
         import configparser

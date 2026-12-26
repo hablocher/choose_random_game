@@ -33,6 +33,7 @@ from aesgard.achievements import AchievementsDialog
 from aesgard.analytics import AnalyticsDialog
 from aesgard.config_dialog import ConfigDialog
 from aesgard.wheel_dialog import WheelPanelWidget
+from aesgard.privacy import is_obs_running, redact_sensitive_text
 from aesgard.ui import detectPlatform, formatDisplayName
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,7 @@ class LogConsoleDialog(QDialog):
     """Real-time non-modal in-app console log viewer for debugging without Alt+Tab."""
     def __init__(self, buffer_lines, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("🖥️ Console de Log em Tempo Real — Canino Gaming")
+        self.setWindowTitle("🖥️ Console de Log em Tempo Real (Privacidade Ativa) — Canino Gaming")
         self.resize(860, 420)
         self.setStyleSheet("""
             QDialog { background-color: #070d16; color: #e2ecf5; }
@@ -545,6 +546,15 @@ class GamingDashboard(QMainWindow):
         self.btnLogConsole.clicked.connect(self.onToggleLogConsole)
         toolLayout.addWidget(self.btnLogConsole)
 
+        self.btnGamepad = QPushButton("🎮")
+        self.btnGamepad.setFixedSize(34, 28)
+        self.btnGamepad.setObjectName("BtnSecondary")
+        self.btnGamepad.setCheckable(True)
+        self.btnGamepad.setToolTip("Ativa/Desativa mapeador de Controle (Joystick → Teclado) para DOSBox/eXoDOS")
+        self.btnGamepad.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btnGamepad.clicked.connect(self.onToggleGamepad)
+        toolLayout.addWidget(self.btnGamepad)
+
         self.btnExit = QPushButton("🚪 Sair")
         self.btnExit.setObjectName("BtnSecondary")
         self.btnExit.setToolTip("Encerra o aplicativo fechando o servidor OBS, bot, roleta e timers corretamente")
@@ -1007,16 +1017,58 @@ class GamingDashboard(QMainWindow):
     def startGameplaySession(self, gameEntry):
         if hasattr(self, 'session_bar'):
             self.session_bar.startGameplaySession(gameEntry)
+        # Auto-enable gamepad-to-keyboard mapper for retro DOSBox / eXoDOS games
+        raw = str(gameEntry or "").lower()
+        if getattr(self.config, 'gamepadAutoEnable', True) and (raw.startswith("exodos:") or "dosbox" in raw):
+            try:
+                from aesgard.gamepad_mapper import get_gamepad_mapper
+                mapper = get_gamepad_mapper()
+                if not mapper.is_running():
+                    mapper.reload_profile(deadzone=getattr(self.config, 'gamepadDeadzone', 0.35))
+                    mapper.start()
+                    if hasattr(self, 'btnGamepad'):
+                        self.btnGamepad.setChecked(True)
+                        self.btnGamepad.setStyleSheet("border: 1px solid #38bdf8; color: #38bdf8; background-color: #0c263e;")
+                    logger.info("[GAMEPAD] Auto-enabled for retro DOSBox/eXoDOS game.")
+            except Exception as exc:
+                logger.debug(f"[GAMEPAD] Auto-enable skipped: {exc}")
 
     def onStopGameplaySession(self):
         if hasattr(self, 'session_bar'):
             self.session_bar.onStopGameplaySession()
+
+    def onToggleGamepad(self):
+        try:
+            from aesgard.gamepad_mapper import get_gamepad_mapper
+            mapper = get_gamepad_mapper()
+            if mapper.is_running():
+                mapper.stop()
+                self.btnGamepad.setChecked(False)
+                self.btnGamepad.setStyleSheet("")
+            else:
+                mapper.reload_profile(deadzone=getattr(self.config, 'gamepadDeadzone', 0.35))
+                mapper.start()
+                self.btnGamepad.setChecked(True)
+                self.btnGamepad.setStyleSheet("border: 1px solid #38bdf8; color: #38bdf8; background-color: #0c263e;")
+        except Exception as exc:
+            logger.warning(f"[GAMEPAD] Toggle error: {exc}")
 
     # -------------------------------------------------------------
     # Dialogs & Global Actions
     # -------------------------------------------------------------
     def onOpenConfigDialog(self):
         get_sound_manager().play("click")
+        if is_obs_running():
+            logger.warning("[PRIVACY] Blocked ConfigDialog because OBS Studio is running.")
+            QMessageBox.warning(
+                self,
+                "🛡️ Proteção de Privacidade",
+                "<b>O OBS Studio está em execução!</b><br><br>"
+                "A janela de <b>Configurações</b> foi bloqueada para evitar vazamento de "
+                "caminhos locais, nome de usuário, máquina ou dados pessoais durante a live.<br><br>"
+                "Feche o OBS Studio para acessar as configurações."
+            )
+            return
         dlg = ConfigDialog(self, self.config)
         dlg.themeChanged.connect(self._on_theme_changed)
         dlg.exec()
@@ -1121,11 +1173,12 @@ class GamingDashboard(QMainWindow):
             logger.exception(f"Error in onSyncSources: {e}")
 
     def _onLogMessage(self, msg: str, levelno: int):
-        self._logBuffer.append((msg, levelno))
+        safe_msg = redact_sensitive_text(msg, redact_paths=True)
+        self._logBuffer.append((safe_msg, levelno))
         if len(self._logBuffer) > 500:
             self._logBuffer = self._logBuffer[-500:]
         if self._logDialog is not None:
-            self._logDialog.append_line(msg, levelno)
+            self._logDialog.append_line(safe_msg, levelno)
 
     def onToggleLogConsole(self):
         if self._logDialog is None:
@@ -1216,6 +1269,13 @@ class GamingDashboard(QMainWindow):
                 logging.getLogger().removeHandler(self._qtLogHandler)
             if hasattr(self, '_logDialog') and self._logDialog:
                 self._logDialog.close()
+        except Exception:
+            pass
+
+        # 9. Stop native gamepad mapper & release any held keys
+        try:
+            from aesgard.gamepad_mapper import get_gamepad_mapper
+            get_gamepad_mapper().stop()
         except Exception:
             pass
 

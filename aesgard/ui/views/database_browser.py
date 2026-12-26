@@ -623,7 +623,8 @@ class DatabaseBrowserWidget(QFrame):
             pn_path = getattr(cfg, 'playnitePath', '') if cfg else ''
             ok, msg = openGameFolder(target, playnitePath=pn_path)
             if not ok:
-                QMessageBox.warning(self, "Abrir Pasta", msg)
+                from aesgard.privacy import redact_sensitive_text
+                QMessageBox.warning(self, "Abrir Pasta", redact_sensitive_text(msg, redact_paths=True))
         elif chosen == action_intel:
             dlg = GameIntelDialog(target, parent=self)
             dlg.exec()

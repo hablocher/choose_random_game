@@ -390,7 +390,8 @@ class GameIntelDialog(QDialog):
                 try:
                     os.startfile(path)
                 except Exception as e:
-                    QMessageBox.warning(self, "Erro", f"Não foi possível abrir o arquivo:\n{e}")
+                    from aesgard.privacy import redact_sensitive_text
+                    QMessageBox.warning(self, "Erro", f"Não foi possível abrir o arquivo:\n{redact_sensitive_text(str(e), redact_paths=True)}")
 
     def copyTitleToClipboard(self):
         from PyQt6.QtWidgets import QApplication

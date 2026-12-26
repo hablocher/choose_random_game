@@ -126,6 +126,45 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(resolveGameFolder(os.getcwd()), os.getcwd())
         self.assertEqual(resolveGameFolder("Z:/__nonexistent_dir__"), "")
 
+    def test_privacy_redaction_and_obs_detection(self):
+        import socket
+        from unittest.mock import patch, MagicMock
+        from aesgard.privacy import redact_sensitive_text, safe_display_filename, is_obs_running
+
+        user = os.environ.get("USERNAME") or "testuser"
+        host = socket.gethostname()
+        raw = f"Error at C:\\Users\\{user}\\Desktop\\secret.txt on {host} ip=192.168.1.15 email=me@example.com token=oauth:abc123"
+        red = redact_sensitive_text(raw, redact_paths=True)
+        self.assertNotIn(user.lower(), red.lower())
+        self.assertNotIn(host.lower(), red.lower())
+        self.assertNotIn("192.168.1.15", red)
+        self.assertNotIn("me@example.com", red)
+        self.assertNotIn("abc123", red)
+        self.assertEqual(safe_display_filename(r"C:\Users\alice\backups\save.zip"), "save.zip")
+
+        mock_res = MagicMock(returncode=0, stdout='"obs64.exe","1234","Console","1","200,000 K"\n')
+        with patch("aesgard.privacy.os.name", "nt"), patch("aesgard.privacy.subprocess.run", return_value=mock_res):
+            self.assertTrue(is_obs_running())
+        mock_off = MagicMock(returncode=0, stdout='"explorer.exe","1234","Console","1","100,000 K"\n')
+        with patch("aesgard.privacy.os.name", "nt"), patch("aesgard.privacy.subprocess.run", return_value=mock_off):
+            self.assertFalse(is_obs_running())
+
+    def test_gamepad_profile_and_scancodes(self):
+        from aesgard.gamepad_mapper import (
+            KEY_SCANCODES, DEFAULT_BUTTON_MAP, load_gamepad_profile, save_gamepad_profile
+        )
+        for key in ("UP", "DOWN", "LEFT", "RIGHT", "CTRL", "ALT", "SPACE", "ENTER", "ESC"):
+            self.assertIn(key, KEY_SCANCODES)
+            self.assertGreater(KEY_SCANCODES[key][0], 0)
+        with tempfile.TemporaryDirectory(prefix="crg_gp_") as td:
+            p = os.path.join(td, "gamepad_profile.json")
+            custom = dict(DEFAULT_BUTTON_MAP)
+            custom["0"] = "SPACE"
+            self.assertTrue(save_gamepad_profile(custom, deadzone=0.45, path=p))
+            loaded = load_gamepad_profile(path=p)
+            self.assertEqual(loaded["buttons"]["0"], "SPACE")
+            self.assertAlmostEqual(loaded["deadzone"], 0.45)
+
     def test_preindexed_matcher_and_halls(self):
         from unittest.mock import patch
         from aesgard.goty import buildLibraryMatchIndex, matchGameInIndex
