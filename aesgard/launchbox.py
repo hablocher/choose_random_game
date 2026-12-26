@@ -8,6 +8,7 @@ Resolution order:
 2. Read-only lookup in <root>/Metadata/LaunchBox.Metadata.db (GameImages table)
    with optional download from LaunchBox Games Database CDN.
 """
+import json
 import os
 import re
 import sqlite3
@@ -53,14 +54,26 @@ _XML_BY_TITLE: Optional[Dict[str, dict]] = None
 _LOCAL_IMAGES: Optional[Dict[str, Dict[str, str]]] = None  # category -> {stem: full_path}
 
 
-def clearLaunchBoxCache():
-    """Clears in-memory LaunchBox XML and local image indexes."""
+_DISK_CACHE_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "covers_cache",
+    "launchbox_index.json",
+)
+
+
+def clearLaunchBoxCache(remove_disk_cache: bool = True):
+    """Clears in-memory LaunchBox XML and local image indexes (and optional disk cache)."""
     global _CACHE_ROOT, _XML_BY_FOLDER, _XML_BY_TITLE, _LOCAL_IMAGES
     with _LOCK:
         _CACHE_ROOT = None
         _XML_BY_FOLDER = None
         _XML_BY_TITLE = None
         _LOCAL_IMAGES = None
+    if remove_disk_cache and os.path.isfile(_DISK_CACHE_PATH):
+        try:
+            os.remove(_DISK_CACHE_PATH)
+        except Exception:
+            pass
 
 
 def _sanitize_lb_filename(title: str) -> str:
@@ -117,9 +130,41 @@ def _ensure_loaded(root: str):
         if _CACHE_ROOT == root and _XML_BY_FOLDER is not None and _LOCAL_IMAGES is not None:
             return
 
+        xml_path = os.path.join(root, "Data", "Platforms", "MS-DOS.xml")
+        xml_sig = ""
+        if os.path.isfile(xml_path):
+            try:
+                st = os.stat(xml_path)
+                xml_sig = f"{st.st_mtime_ns}:{st.st_size}"
+            except Exception:
+                xml_sig = ""
+
+        # Fast path: load pre-built disk index if root and MS-DOS.xml signature match
+        if os.path.isfile(_DISK_CACHE_PATH):
+            try:
+                with open(_DISK_CACHE_PATH, "r", encoding="utf-8") as cf:
+                    cached = json.load(cf)
+                if (
+                    isinstance(cached, dict)
+                    and cached.get("root") == root
+                    and cached.get("xml_sig") == xml_sig
+                    and isinstance(cached.get("xml_by_folder"), dict)
+                    and isinstance(cached.get("local_images"), dict)
+                ):
+                    _CACHE_ROOT = root
+                    _XML_BY_FOLDER = cached["xml_by_folder"]
+                    _XML_BY_TITLE = cached.get("xml_by_title", {})
+                    _LOCAL_IMAGES = cached["local_images"]
+                    logger.info(
+                        f"LaunchBox: loaded disk cache ({len(_XML_BY_FOLDER)} folders, "
+                        f"{sum(len(v) for v in _LOCAL_IMAGES.values())} local images)."
+                    )
+                    return
+            except Exception as e:
+                logger.debug(f"LaunchBox: ignoring stale disk cache: {e}")
+
         xml_by_folder: Dict[str, dict] = {}
         xml_by_title: Dict[str, dict] = {}
-        xml_path = os.path.join(root, "Data", "Platforms", "MS-DOS.xml")
 
         if os.path.isfile(xml_path):
             try:
@@ -198,6 +243,24 @@ def _ensure_loaded(root: str):
         _XML_BY_FOLDER = xml_by_folder
         _XML_BY_TITLE = xml_by_title
         _LOCAL_IMAGES = local_images
+
+        # Persist index to disk so subsequent app launches are instant (<0.1s)
+        try:
+            os.makedirs(os.path.dirname(_DISK_CACHE_PATH), exist_ok=True)
+            with open(_DISK_CACHE_PATH, "w", encoding="utf-8") as cf:
+                json.dump(
+                    {
+                        "root": root,
+                        "xml_sig": xml_sig,
+                        "xml_by_folder": xml_by_folder,
+                        "xml_by_title": xml_by_title,
+                        "local_images": local_images,
+                    },
+                    cf,
+                    ensure_ascii=False,
+                )
+        except Exception as e:
+            logger.debug(f"LaunchBox: could not save disk cache: {e}")
 
 
 def _extract_folder_and_title(gameEntry: str) -> Tuple[str, str]:

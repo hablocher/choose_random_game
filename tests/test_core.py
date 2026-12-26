@@ -218,5 +218,79 @@ class TestHelpers(unittest.TestCase):
             conn.close()
 
 
+class TestExtendedModules(unittest.TestCase):
+    def test_i18n_parity_and_pastel_transform(self):
+        import json
+        from aesgard.i18n import set_language, t, transform_qss_to_pastel_light
+
+        with open("locales/pt_BR.json", encoding="utf-8") as f:
+            pt = json.load(f)
+        with open("locales/en_US.json", encoding="utf-8") as f:
+            en = json.load(f)
+        self.assertEqual(set(pt.keys()), set(en.keys()))
+
+        set_language("en-US")
+        self.assertEqual(t("nav.live_tools"), "🎥 Stream Tools")
+        set_language("pt-BR")
+        self.assertEqual(t("nav.live_tools"), "🎥 Ferramentas de Live")
+
+        qss = "QWidget { background-color: #0b1420; color: #f0f6fc; padding: 8px; }"
+        light = transform_qss_to_pastel_light(qss)
+        self.assertIn("padding: 8px", light)
+        self.assertNotIn("#0b1420", light.lower())
+
+    def test_wolf3d_detail_clamping(self):
+        from aesgard.wolf3d import set_wolf_3d_detail, get_wolf_3d_detail
+
+        set_wolf_3d_detail(99)
+        self.assertEqual(get_wolf_3d_detail(), 3)
+        set_wolf_3d_detail(-5)
+        self.assertEqual(get_wolf_3d_detail(), 1)
+        set_wolf_3d_detail(2)
+        self.assertEqual(get_wolf_3d_detail(), 2)
+
+    def test_launchbox_helpers(self):
+        from aesgard.launchbox import _sanitize_lb_filename, _strip_variant_suffix
+
+        self.assertEqual(_sanitize_lb_filename("Crusader: No Remorse"), "crusader_ no remorse")
+        self.assertEqual(_strip_variant_suffix("MegaRace-01"), "megarace")
+        self.assertEqual(_strip_variant_suffix("Doom"), "doom")
+
+    def test_live_features_poll_and_challenges(self):
+        from aesgard.live_features import NIGHT_CHALLENGES, launch_poll_from_candidates
+
+        self.assertGreaterEqual(len(NIGHT_CHALLENGES), 5)
+        opts = launch_poll_from_candidates(["GameA", "GameB", "GameC", "GameD"])
+        self.assertEqual(len(opts), 3)
+
+    def test_exodos_generic_bat_ignored(self):
+        from aesgard.gameutil import geteXoDOSGameDetails
+
+        with tempfile.TemporaryDirectory() as tmp:
+            game_dir = os.path.join(tmp, "CrusRemo")
+            os.makedirs(game_dir)
+            for fn in ("install.bat", "run.bat", "network.bat"):
+                with open(os.path.join(game_dir, fn), "w", encoding="utf-8") as f:
+                    f.write("@echo off\n")
+            bat, title = geteXoDOSGameDetails(game_dir)
+            self.assertIsNotNone(bat)
+            self.assertEqual(title, "CrusRemo")
+
+    def test_gamepad_per_game_profile_roundtrip(self):
+        from aesgard import gamepad_mapper as gm
+
+        orig_path = gm._GAME_PROFILES_PATH
+        with tempfile.TemporaryDirectory() as tmp:
+            gm._GAME_PROFILES_PATH = os.path.join(tmp, "gamepad_profiles.json")
+            try:
+                ok = gm.save_profile_for_game("exodos:G:/Doom", {"0": "CTRL", "1": "SPACE"})
+                self.assertTrue(ok)
+                loaded = gm.load_profile_for_game("exodos:G:/Doom")
+                self.assertEqual(loaded, {"0": "CTRL", "1": "SPACE"})
+                self.assertIsNone(gm.load_profile_for_game("exodos:G:/Unknown"))
+            finally:
+                gm._GAME_PROFILES_PATH = orig_path
+
+
 if __name__ == "__main__":
     unittest.main()
