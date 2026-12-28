@@ -146,6 +146,9 @@ AesgardGames
 .vs/
 covers_cache/
 scratch/
+logs/
 playnite_games.json
+gamepad_profile.json
+gamepad_profiles.json
 saves_backup/
 database_archive/

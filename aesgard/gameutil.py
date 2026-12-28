@@ -5,7 +5,7 @@ Handles folder parsing, executable matching, icon extraction, and game launching
 Fully supports:
 - Local game installations and directories
 - Windows shortcuts (.lnk, .url) and Desktop games
-- eXoDOS installed collection (only games actually downloaded in G:/eXoDOS/eXo/eXoDOS)
+- eXoDOS installed collection (only games actually downloaded in your eXoDOS folder)
 - DOSBox standalone games
 - Playnite catalog (which unifies Steam, GOG, Epic, etc.)
 """

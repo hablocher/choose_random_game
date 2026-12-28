@@ -138,7 +138,7 @@ exportJson = playnite_games.json
 Se você possui a coleção clássica eXoDOS instalada:
 ```ini
 [EXODOS]
-path = G:\eXoDOS\eXo\eXoDOS
+path = C:\eXoDOS\eXo\eXoDOS
 ```
 
 ### 5. Steam & GOG `[STEAM]` / `[GOG]`

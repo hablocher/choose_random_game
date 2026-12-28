@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Script auxiliar para exportar jogos da biblioteca do Playnite para playnite_games.json.
 .DESCRIPTION
@@ -7,7 +7,7 @@
 #>
 
 param (
-    [string]$PlaynitePath = "%LOCALAPPDATA%\Playnite",
+    [string]$PlaynitePath = (Join-Path $env:LOCALAPPDATA "Playnite"),
     [string]$OutputFile = "$PSScriptRoot\playnite_games.json",
     [switch]$OnlyInstalled = $false,
     [switch]$AutoRestartIfLocked = $true

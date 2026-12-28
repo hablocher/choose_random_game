@@ -14,7 +14,6 @@ PLAYNITE_PREFIX = "playnite:"
 def getDefaultPlaynitePath():
     """Detect default Playnite installation/library paths."""
     candidates = [
-        r"%LOCALAPPDATA%\Playnite",
         os.path.expandvars(r"%APPDATA%\Playnite"),
         os.path.expandvars(r"%LOCALAPPDATA%\Playnite"),
         r"C:\Program Files\Playnite",

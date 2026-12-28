@@ -24,7 +24,7 @@ class TestCoreDatabase(unittest.TestCase):
         db.importContentToDatabase([
             ("playnite:Hollow Knight:abc-111", 1),
             ("playnite:Portal:abc-222", 0),
-            ("exodos:G:/eXoDOS/eXo/eXoDOS/Doom", 1),
+            ("exodos:C:/eXoDOS/eXo/eXoDOS/Doom", 1),
             ("link::C:/Desktop/TestGame", 1),
             ("link::C:/Desktop/TestGame.lnk", 1),
             ("d:/jogos/dosbox_quake", 1),
