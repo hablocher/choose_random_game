@@ -2,6 +2,7 @@
 __pycache__/
 *.py[cod]
 *$py.class
+screenshots/
 
 # C extensions
 *.so
@@ -128,6 +129,23 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
+# Local Config & Databases
 /choose_random_game.ini
-/Games.db
-/Games.db
+*.db
+*.db3
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+Games*.db
+AesgardGames
+
+# IDEs, caches & temporary test files
+.vs/
+covers_cache/
+scratch/
+playnite_games.json
+saves_backup/
+database_archive/
